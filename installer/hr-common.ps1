@@ -275,7 +275,7 @@ function Resolve-UpdateRepo([string]$Token, $Settings) {
 }
 
 function Get-GitHubHeaders([string]$Token) {
-  $h = @{ 'User-Agent' = 'regina-updater'; Accept = 'application/vnd.github+json' }
+  $h = @{ 'User-Agent' = 'hrsystem-updater'; Accept = 'application/vnd.github+json' }
   if ($Token) { $h.Authorization = "Bearer $Token" }   # a public repo (the Template) is read without a token
   return $h
 }
@@ -304,7 +304,7 @@ function Save-ReleaseAsset([string]$Url, [string]$Token, [string]$Target) {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $request = [Net.HttpWebRequest]::Create($Url)
   $request.AllowAutoRedirect = $false
-  $request.UserAgent = 'regina-updater'
+  $request.UserAgent = 'hrsystem-updater'
   $request.Accept = 'application/octet-stream'
   if ($Token) { $request.Headers.Add('Authorization', "Bearer $Token") }
   $response = $request.GetResponse()
@@ -326,7 +326,7 @@ function Backup-Database {
   if (-not $mysqldump) { throw 'mysqldump.exe nuk u gjet: backup-i i databazes nuk mund te behet.' }
   $cfg = Read-HrEnv
   New-Item -ItemType Directory -Force -Path $script:Backups | Out-Null
-  # <database name>-<date>-<time>.sql, e.g. regina-20261022-141108.sql
+  # <database name>-<date>-<time>.sql, e.g. hrsystem-20261022-141108.sql
   $dbLabel = if ($cfg['DB_NAME']) { $cfg['DB_NAME'] } else { 'hrsystem' }
   $file = Join-Path $script:Backups ($dbLabel + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.sql')
   $old = $env:MYSQL_PWD
