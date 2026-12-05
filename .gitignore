@@ -1,5 +1,5 @@
-# Setup/ on the working PC is a clone of HRSystem-Setup. These live here but belong elsewhere:
-# Claude Studio/ = clone of HRSystem-ReginaCenter (program + manual); its manager/ = clone of HRSystem-Dashboard
+# On the build PC other working copies live inside this folder but belong to their own repos:
+# Claude Studio/ = the program's working copy; its manager/ = the dashboard's working copy (HRSystem-Dashboard)
 /Claude Studio/
 # built zips, schemas, one-time SQL (kept as Releases of the repos)
 /Versions/

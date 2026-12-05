@@ -665,7 +665,7 @@ try {
         $repo = Resolve-UpdateRepo $ghToken.Trim() (Get-UpdateSettings)   # the repo the token reads (saved to update.json)
         Save-UpdateSettings $repo ((Get-UpdateSettings).channel)
         try {
-            $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ Authorization = "Bearer $($ghToken.Trim())"; 'User-Agent' = 'regina-setup'; Accept = 'application/vnd.github+json' }
+            $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ Authorization = "Bearer $($ghToken.Trim())"; 'User-Agent' = 'hrsystem-setup'; Accept = 'application/vnd.github+json' }
             Ok "GitHub OK: versioni i fundit ne $repo eshte $($r.tag_name)."
         } catch { Warn "Tokeni u ruajt, por GitHub nuk u pergjigj ($($_.Exception.Message)). Kontrollo tokenin dhe te drejtat." }
     }
