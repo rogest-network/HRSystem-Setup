@@ -90,21 +90,82 @@ function New-Page {
 $pages = 0..6 | ForEach-Object { New-Page }
 
 # ---- state shared by the pages
-$S = @{ Folder = ''; Db = 'hrsystem'; Gh = ''; Repo = ''; Channel = 'stable'; MysqlPw = ''; User = ''; Owner = ''; Pass = ''; Brand = ''; Logo = ''; Icon = ''; LogoName = ''; IconName = ''; SetupNote = ''; Existing = $false; Later = $false; SqlFile = ''; Short = ''; Company = ''; Heading = ''; Desc = ''; PathEdited = $false; Page = 0; Busy = $false; DbTools = '' }
+$S = @{ Folder = ''; Db = 'hrsystem'; Gh = ''; Repo = ''; RepoText = ''; Channel = 'stable'; MysqlPw = ''; User = ''; Owner = ''; Pass = ''; Brand = ''; Logo = ''; Icon = ''; LogoName = ''; IconName = ''; SetupNote = ''; Existing = $false; Later = $false; SqlFile = ''; Short = ''; Company = ''; Heading = ''; Desc = ''; PathEdited = $false; Page = 0; Busy = $false; DbTools = '' }
 
 # ------------------------------------------------------------------ page 0: welcome
 $null = Add-Label $pages[0] 'Ky asistent instalon HRSystem në këtë kompjuter: aplikacionin, bazën e të dhënave (MySQL) dhe panelin e administrimit (Dashboard).' 0 0 490 48
-$info0 = @('Zgjidhni diskun dhe dosjen e instalimit.', 'Krijoni përdoruesin e parë dhe biznesin, ose importoni të dhëna.', 'Node.js, MySQL dhe phpMyAdmin instalohen vetë (me internet).', 'Instalimi zgjat disa minuta; ju lutemi mos e mbyllni dritaren.')
+$info0 = @('Zgjidhni diskun dhe dosjen e instalimit.', 'Krijoni përdoruesin e parë dhe biznesin, ose importoni të dhëna.', 'Node.js, MySQL dhe phpMyAdmin instalohen vetë (me internet).')
 for ($i = 0; $i -lt $info0.Count; $i++) {
-    $dot = Add-Label $pages[0] '✓' 0 (70 + $i * 30) 22 24 $fB $cOk
-    $null = Add-Label $pages[0] $info0[$i] 26 (70 + $i * 30) 460 24
+    $dot = Add-Label $pages[0] '✓' 0 (66 + $i * 28) 22 24 $fB $cOk
+    $null = Add-Label $pages[0] $info0[$i] 26 (66 + $i * 28) 460 24
 }
 $verText = if ($appVersion) { 'Versioni: ' + $appVersion } else { '' }
-$null = Add-Label $pages[0] 'Token GitHub (opsional)' 0 192 300 20 $fB
-$txtToken = Add-Input $pages[0] 0 216 490 $true; $txtToken.MaxLength = 200
-$null = Add-Label $pages[0] 'Me token, programi merret nga depoja e klientit të lidhur me të. Pa token, instalohet versioni bazë.' 0 248 490 36 $fS $cMuted
-$null = Add-Label $pages[0] $verText 0 290 490 24 $fS $cMuted
-$null = Add-Label $pages[0] 'Shtypni "Vazhdo" për të filluar.' 0 320 490 24 $fN $cMuted
+# The program: one GitHub token of the account (classic or the signed-in GitHub CLI) is enough; "Lidhu" lists the HRSystem programs it reaches
+# and the owner picks one (owner, 2026-12-07: no fine-grained token per repository, choose the repository directly).
+$null = Add-Label $pages[0] 'Token GitHub' 0 160 300 20 $fB
+$txtToken = Add-Input $pages[0] 0 184 380 $true; $txtToken.MaxLength = 200
+$btnConnect = Add-Button $pages[0] 'Lidhu' 388 183 102 30
+$null = Add-Label $pages[0] 'Programi' 0 224 300 20 $fB
+$cmbRepo = New-Object System.Windows.Forms.ComboBox
+$cmbRepo.Location = New-Object System.Drawing.Point(0, 248); $cmbRepo.Size = New-Object System.Drawing.Size(490, 28); $cmbRepo.DropDownStyle = 'DropDownList'; $cmbRepo.Font = $fN
+$cmbRepo.DisplayMember = 'Text'
+$pages[0].Controls.Add($cmbRepo)
+$lblRepo = Add-Label $pages[0] 'Shkruani tokenin e llogarisë GitHub dhe shtypni "Lidhu", pastaj zgjidhni programin.' 0 282 490 36 $fS $cMuted
+$null = Add-Label $pages[0] $verText 0 326 490 24 $fS $cMuted
+
+# The HRSystem repositories a token reaches, each with at least one version Release (never the Dashboard / Setup repos); the Template last.
+function Get-RepoChoices([string]$Token) {
+    $h = @{ Authorization = "Bearer $Token"; 'User-Agent' = 'hrsystem-setup'; Accept = 'application/vnd.github+json' }
+    # (Windows PowerShell 5.1 hands a JSON array over as ONE object: the ForEach-Object below unrolls it)
+    $repos = @((Invoke-RestMethod -Uri 'https://api.github.com/user/repos?per_page=100&sort=updated' -Headers $h -TimeoutSec 20) | ForEach-Object { $_ })
+    $names = @($repos | ForEach-Object { [string]$_.full_name } | Where-Object { $_ -match '/HRSystem-' -and $_ -notmatch '-(Dashboard|Setup)$' })
+    $names = @($names | Where-Object { $_ -notmatch '-Template$' }) + @($names | Where-Object { $_ -match '-Template$' })
+    $out = @()
+    foreach ($n in $names) {
+        try {
+            $rel = @((Invoke-RestMethod -Uri "https://api.github.com/repos/$n/releases?per_page=5" -Headers $h -TimeoutSec 20) | ForEach-Object { $_ })
+            $ver = $rel | Where-Object { -not $_.draft -and $_.tag_name -match '^[vV]\d+\.\d+\.\d+$' } | Select-Object -First 1
+            if (-not $ver) { continue }
+            $short = $n.Split('/')[1]
+            $label = if ($short -match '-Template$') { "$short (versioni bazë)" } else { $short }
+            $out += [pscustomobject]@{ Repo = $n; Text = ($label + '   ·   ' + $ver.tag_name) }
+        } catch { }
+    }
+    return $out
+}
+# The token typed here, else the signed-in GitHub CLI (never shown or stored by the window).
+function Get-SetupToken {
+    $t = $txtToken.Text.Trim()
+    if ($t) { return $t }
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if ($gh) { try { $t = (& $gh.Source auth token 2>$null | Select-Object -First 1); if ($t) { return ([string]$t).Trim() } } catch { } }
+    return ''
+}
+function Connect-Repos([bool]$Quiet = $false) {
+    $token = Get-SetupToken
+    if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Shkruani tokenin GitHub.' }; return $false }
+    $form.Cursor = 'WaitCursor'; $btnConnect.Enabled = $false; $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Po lidhet me GitHub...'; $form.Refresh()
+    try {
+        $list = @(Get-RepoChoices $token)
+        $cmbRepo.Items.Clear()
+        foreach ($item in $list) { [void]$cmbRepo.Items.Add($item) }
+        if ($list.Count) {
+            $cmbRepo.SelectedIndex = 0
+            $lblRepo.ForeColor = $cOk; $lblRepo.Text = "U gjetën $($list.Count) programe. Zgjidhni atë që do të instalohet."
+            return $true
+        }
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Ky token nuk arrin asnjë program HRSystem me version.'
+        return $false
+    } catch {
+        $cmbRepo.Items.Clear()
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Tokeni nuk u pranua nga GitHub ose nuk ka internet.'
+        return $false
+    } finally { $form.Cursor = 'Default'; $btnConnect.Enabled = $true }
+}
+$btnConnect.Add_Click({ [void](Connect-Repos) })
+# With the GitHub CLI signed in on this PC the list is filled at once (no token to type).
+$form.Add_Shown({ if (-not $Preview -and -not $SelfTest -and (Get-Command gh -ErrorAction SilentlyContinue)) { [void](Connect-Repos $true) } })
+$txtToken.Add_TextChanged({ if ($cmbRepo.Items.Count) { $cmbRepo.Items.Clear(); $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Shtypni "Lidhu" për të parë programet.' } })
 
 # ------------------------------------------------------------------ page 1: where
 $null = Add-Label $pages[1] 'Disku' 0 0 200 20 $fB
@@ -392,10 +453,10 @@ function Invoke-DatabaseImport {
 
 # ------------------------------------------------------------------ page 4: summary
 $summaryRows = @()
-for ($i = 0; $i -lt 5; $i++) {
+for ($i = 0; $i -lt 6; $i++) {
     $summaryRows += ,@((Add-Label $pages[4] '' 0 (2 + $i * 30) 170 24 $fB $cMuted), (Add-Label $pages[4] '' 176 (2 + $i * 30) 320 24 $fN $cText))
 }
-$lblSummary = Add-Label $pages[4] '' 0 168 490 110 $fN $cMuted
+$lblSummary = Add-Label $pages[4] '' 0 198 490 110 $fN $cMuted
 
 # ------------------------------------------------------------------ page 5: installing
 $lblStep = Add-Label $pages[5] 'Po përgatitet...' 0 4 490 26 $fB
@@ -482,13 +543,14 @@ function Show-Page([int]$i) {
 function Update-Summary {
     $f = $txtFolder.Text.Trim().TrimEnd('')
     $rows = @(
+        @('Programi', $(if ($S.RepoText) { $S.RepoText } else { 'versioni bazë' })),
         @('Dosja e instalimit', $f),
         @('Të dhënat', ($f + 'Data')),
         @('Përdoruesi', $(if ($S.Existing) { 'ekziston tashmë (nuk ndryshon)' } elseif ($S.SqlFile) { 'vjen me databazën e importuar' } elseif ($S.Later) { 'do krijohet më vonë' } else { $S.User + '  (' + $S.Owner + ')' })),
         @('Biznesi', $(if ($S.Existing -or $S.Later) { '-' } else { $S.Brand })),
         @('Logo / ikona', $(if ($S.Existing -or $S.Later) { '-' } else { $(if ($S.LogoName) { $S.LogoName } else { 'standarde' }) + '  /  ' + $(if ($S.IconName) { $S.IconName } else { 'standarde' }) }))
     )
-    for ($i = 0; $i -lt 5; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
+    for ($i = 0; $i -lt 6; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
     $extra = 'Baza e të dhënave, Node.js, MySQL dhe mjetet e databazës (PHP, phpMyAdmin) konfigurohen automatikisht (kërkohet internet). Tuneli Cloudflare dhe tokeni GitHub mund të shtohen më vonë nga Dashboard-i.'
     if ($S.Existing) { $extra += "`
 `
@@ -498,6 +560,12 @@ Kjo dosje ka tashmë një instalim: do të përditësohet dhe të dhënat ruhen.
     $lblSummary.Text = $extra
 }
 function Test-Page([int]$i) {
+    if ($i -eq 0) {
+        if (-not $cmbRepo.Items.Count -and $txtToken.Text.Trim()) { if (-not (Connect-Repos)) { return $false } }
+        $S.Repo = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Repo } else { '' }
+        $S.RepoText = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Text } else { '' }
+        return $true
+    }
     if ($i -eq 1) {
         if (-not (Update-Location)) { return $false }
         $S.Folder = $txtFolder.Text.Trim().TrimEnd('\')
@@ -566,9 +634,9 @@ function Start-Install {
     $psi.FileName = $env:ComSpec
     $psi.Arguments = '/d /s /c ""' + $powerShellExe + '" -NoProfile -ExecutionPolicy Bypass -File "' + $installerScript + '" > "' + $log + '" 2>&1"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    # No database name, token or repository is asked (owner, 2026-10-22): the database is named automatically, the app comes from this setup, and a GitHub token
-    # that the owner put into the setup (github-token.txt next to Install.bat) is read by the installer itself.
-    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $S.Folder; HRSYSTEM_DATA = ($S.Folder + 'Data'); HRSYSTEM_MYSQL_ROOT_PASSWORD = $S.MysqlPw; HRSYSTEM_GITHUB_TOKEN = $txtToken.Text.Trim() }
+    # The database is named automatically; the program is the repository chosen on the first page (HRSYSTEM_REPO), read with the token typed there
+    # (or the signed-in GitHub CLI, or github-token.txt next to Install.bat, which the installer reads itself).
+    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $S.Folder; HRSYSTEM_DATA = ($S.Folder + 'Data'); HRSYSTEM_MYSQL_ROOT_PASSWORD = $S.MysqlPw; HRSYSTEM_GITHUB_TOKEN = $txtToken.Text.Trim(); HRSYSTEM_REPO = $S.Repo }
     foreach ($k in $vars.Keys) { if ($vars[$k]) { $psi.EnvironmentVariables[$k] = [string]$vars[$k] } }
     $script:Proc = [System.Diagnostics.Process]::Start($psi)
     $timer.Start()

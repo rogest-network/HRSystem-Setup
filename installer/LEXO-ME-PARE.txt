@@ -7,7 +7,7 @@ HRSystem per Windows: nje setup, nje updater, nje importues SQL
    instalon aplikacionin dhe e nis vete me Windows; ne fund pret sa dashboard-i t'i kete gati mjetet e databazes (PHP + phpMyAdmin,
    butoni "Hap databazen"). Pa internet ato instalohen me vone vete nga dashboard-i. Ne fund te pyet (mund t'i kalosh me Enter):
      - Tunnel Token i Cloudflare: per ta hapur HRSystem nga interneti me adrese tende (nuk duhet vegel tjeter).
-     - GitHub token vetem-lexim: qe update.bat te marre vete versionin e ri nga GitHub.
+     - GitHub token i llogarise (jo per cdo repo): ne faqen e pare shtyp "Lidhu" dhe zgjidh programin (repon) nga lista; update.bat merr vete versionet e reja prej saj.
    Pas instalimit hapet http://localhost:3000/setup.
 
 2. PERDITESIMI (sa here ka version te ri)
