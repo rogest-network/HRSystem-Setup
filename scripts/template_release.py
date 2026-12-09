@@ -7,13 +7,15 @@ and the zip agree. The code is the code of the Regina version of the same run.
 
     python "Setup/scripts/template_release.py" --dry-run     # builds and tests nothing, pushes nothing: shows what would change
     python "Setup/scripts/template_release.py"               # commits to HRSystem-Template main and creates its Release v<version>
+    python "Setup/scripts/template_release.py" --files-only  # only replaces the files of HRSystem-Template main (no new Release)
 
 Run it AFTER the Regina release of the same version (it takes the tree of origin/main of the Regina repo, so `git fetch` happens first).
 What makes the template CLEAN (the template only starts new, empty databases, no existing company can break):
   - no migration files (Source/migrations/ keeps only a README: the server needs the folder, an empty one means "nothing to run");
-  - DatabaseSchema.sql is the final schema (it already lists every migration in schema_migrations; that stays);
+  - DatabaseSchema.sql is the final schema, without the list of applied migrations (a new database has no history);
   - tests that need the migration history are removed (tests/migrations-check.mjs, the old schemas), package.json has no test:migrations;
-  - what belongs to Regina only (her test-environment scripts, notes, CI) is removed (same list as template.py).
+  - what belongs to Regina only (her test-environment scripts, notes, CI) is removed (same list as template.py);
+  - blocks marked not-in-template / legacy-names (carry-over for old installations) are dropped, legacy-names.mjs too.
 Before publishing, test the tree it builds (see HANDBOOK.md "Template release"): build, unit, contract, server checks need node_modules and MySQL,
 so run them on a copy of the tree with the real node_modules linked in (cmd /c mklink /J), then publish.
 The zip is HRSystem-<version>.zip, built with pack.py's own writer, and a copy is kept in Setup/Versions/V<version>/Template/.
@@ -27,10 +29,6 @@ TEMPLATE = 'rogest-network/HRSystem-Template'
 CO_AUTHOR = 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'
 REGINA_ONLY = ['manual', 'docs/QA', '.github', 'scripts/pc-test', 'scripts/vps', 'docs/rebuild', 'docs/TEST_ENV_PC.md', 'docs/DEPLOYMENT_VPS.md',
                'docs/AUDIT-2026-10-18.md', 'docs/_organize_map.json', 'CHANGELOG.md', 'manager/instances.json']
-GRANT_OLD = "const grant = readFileSync(join(dir, 'migrations', '0005_evidence_edit_permission.sql'), 'utf8').replace(/^--.*$/gm, '').split(';').find((part) => part.includes('UPDATE'));"
-GRANT_NEW = ("const grant = \"UPDATE `users` SET `manager_permissions` = JSON_ARRAY_APPEND(`manager_permissions`, '$', 'evidence_edit') WHERE `role` = 'menaxheri' "
-             "AND (CASE WHEN JSON_VALID(`manager_permissions`) AND JSON_TYPE(`manager_permissions`) = 'ARRAY' THEN JSON_CONTAINS(`manager_permissions`, '\\\"evidence_add\\\"') "
-             "AND NOT JSON_CONTAINS(`manager_permissions`, '\\\"evidence_edit\\\"') ELSE 0 END) = 1\";")
 
 
 def run(*cmd, cwd=None, check=True):
@@ -70,33 +68,76 @@ def build_tree(out):
     with open(pj, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
         f.write('\n')
-    sc = os.path.join(src, 'tests', 'server-checks.mjs')
-    text = open(sc, encoding='utf-8', newline='').read()
-    if GRANT_OLD in text:   # the check of migration 0005 uses its statement directly
-        text = text.replace(GRANT_OLD, GRANT_NEW).replace('migration 0005: a manager who may add gets "Edito" once', 'a manager who may add gets "Edito" once')
-        text = text.replace("import { readFileSync } from 'node:fs';" + chr(10), '', 1)
-        open(sc, 'w', encoding='utf-8', newline='').write(text)
-    clean_legacy_names(src)
+    clean_template_only(src)
     return regina_version
 
 
-LEGACY_EMPTY = ('// The technical names of older versions: the clean template build has none (a client repo made from it starts on the\n'
-                '// current names), so nothing is carried over.\n\n/** [old name, new name] of the cookies. */\nexport const LEGACY_COOKIES = [];\n')
+MARKERS = ('not-in-template', 'legacy-names')        # blocks between "<marker>:start" and "<marker>:end" lines are dropped
+CODE_EXT = ('.mjs', '.js', '.jsx', '.html', '.css')
+SCHEMA_LIST_START = '-- Every migration in migrations/ is already part of this schema.'
 
 
-def clean_legacy_names(src):
-    """The template carries no old technical names (owner, 2026-12-09): the carry-over list is emptied and the marked
-    block of index.html (it moves old browser keys) is dropped. Then no file may still name the first client."""
-    with open(os.path.join(src, 'server', 'core', 'legacy-names.mjs'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write(LEGACY_EMPTY)
-    html = os.path.join(src, 'index.html')
-    text = open(html, encoding='utf-8', newline='').read()
-    start, end = text.find('/* legacy-names:start */'), text.find('/* legacy-names:end */')
-    if start != -1 and end != -1:
-        line_start = text.rfind('\n', 0, start) + 1
-        line_end = text.find('\n', end) + 1
-        text = text[:line_start] + text[line_end:]
-        open(html, 'w', encoding='utf-8', newline='').write(text)
+def drop_marked_blocks(text):
+    """Every line from one carrying "<marker>:start" to the one carrying "<marker>:end" (both included) is removed."""
+    out, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        if not skipping and any(m + ':start' in line for m in MARKERS):
+            skipping = True
+            continue
+        if skipping:
+            if any(m + ':end' in line for m in MARKERS):
+                skipping = False
+            continue
+        out.append(line)
+    if skipping:
+        sys.exit('a not-in-template block has no end marker')
+    return ''.join(out)
+
+
+def clean_template_only(src):
+    """What only an existing installation needs never goes into the template (owner, 2026-12-09):
+    - the carry-over of old technical names (server/core/legacy-names.mjs and the marked blocks that use it);
+    - every other block marked not-in-template (code that only an old database or an old browser needs);
+    - the list of applied migrations in DatabaseSchema.sql (a new database has no migration history; the server
+      only runs .sql files it finds in migrations/, and the template has none).
+    Then no file may still name the first client or the removed carry-over."""
+    legacy = os.path.join(src, 'server', 'core', 'legacy-names.mjs')
+    if os.path.exists(legacy):
+        os.remove(legacy)
+    for folder, dirs, names in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in ('node_modules', 'dist', '.git')]
+        for name in names:
+            if not name.endswith(CODE_EXT):
+                continue
+            path = os.path.join(folder, name)
+            text = open(path, encoding='utf-8', newline='').read()
+            if any(m + ':start' in text for m in MARKERS):
+                open(path, 'w', encoding='utf-8', newline='').write(drop_marked_blocks(text))
+    # Docs: a line that describes the carry-over (it names legacy-names.mjs) is dropped too.
+    for folder, dirs, names in os.walk(os.path.dirname(src)):
+        dirs[:] = [d for d in dirs if d not in ('node_modules', 'dist', '.git')]
+        for name in names:
+            if name.endswith('.md'):
+                path = os.path.join(folder, name)
+                text = open(path, encoding='utf-8', newline='').read()
+                if 'legacy-names' in text:
+                    kept = [line for line in text.splitlines(keepends=True) if 'legacy-names' not in line]
+                    open(path, 'w', encoding='utf-8', newline='').write(''.join(kept))
+    schema = os.path.join(src, 'DatabaseSchema.sql')
+    text = open(schema, encoding='utf-8', newline='').read()
+    start = text.find(SCHEMA_LIST_START)
+    if start != -1:
+        end = text.index(';', text.index('INSERT INTO `schema_migrations`', start)) + 1
+        if text[end:end + 1] == '\n':
+            end += 1
+        text = text[:start] + text[end:]
+    text = text.replace(', and the list of\n-- schema changes already contained here (schema_migrations).', '.')
+    open(schema, 'w', encoding='utf-8', newline='').write(text)
+    for folder, dirs, names in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in ('node_modules', 'dist', '.git')]
+        for name in names:
+            if name.endswith(CODE_EXT) and 'legacy-names' in open(os.path.join(folder, name), encoding='utf-8', errors='ignore').read():
+                sys.exit('the template still uses legacy-names in ' + os.path.relpath(os.path.join(folder, name), src))
     root = os.path.dirname(src)
     left = []
     for folder, _, names in os.walk(root):
@@ -115,6 +156,9 @@ def clean_legacy_names(src):
 
 def main():
     dry = '--dry-run' in sys.argv[1:]
+    # --files-only (owner, 2026-12-09): only the files of the repo are replaced (a change that needs no new version);
+    # the Release and its zip stay as they are.
+    files_only = '--files-only' in sys.argv[1:]
     work = tempfile.mkdtemp(prefix='hrsystem-template-clean-')
     try:
         content = os.path.join(work, 'content')
@@ -124,7 +168,7 @@ def main():
         import pack
         pack.SRC = os.path.join(content, 'Source')
         zip_path = os.path.join(SETUP, 'Versions', f'V{version}', 'Template', f'HRSystem-{version}.zip')
-        if not dry:
+        if not dry and not files_only:
             os.makedirs(os.path.dirname(zip_path), exist_ok=True)
             for old in os.listdir(os.path.dirname(zip_path)):
                 if old.endswith('.zip'):
@@ -153,6 +197,9 @@ def main():
             run('git', 'commit', '-q', '-m', msg, cwd=repo)
             run('git', 'push', '-q', 'origin', 'HEAD:main', cwd=repo)
             print('pushed to', TEMPLATE)
+        if files_only:
+            print('files only: the Release stays as it is')
+            return
         # ONE Release only (owner, 2026-10-24): every Release and tag of the Template repo is deleted, then v{version} is created with the new zip.
         tag = f'v{version}'
         releases = run('gh', 'release', 'list', '-R', TEMPLATE, '--limit', '200', '--json', 'tagName', '--jq', '.[].tagName', check=False).split()
