@@ -76,7 +76,41 @@ def build_tree(out):
         text = text.replace(GRANT_OLD, GRANT_NEW).replace('migration 0005: a manager who may add gets "Edito" once', 'a manager who may add gets "Edito" once')
         text = text.replace("import { readFileSync } from 'node:fs';" + chr(10), '', 1)
         open(sc, 'w', encoding='utf-8', newline='').write(text)
+    clean_legacy_names(src)
     return regina_version
+
+
+LEGACY_EMPTY = ('// The technical names of older versions: the clean template build has none (a client repo made from it starts on the\n'
+                '// current names), so nothing is carried over.\n\n/** [old name, new name] of the cookies. */\nexport const LEGACY_COOKIES = [];\n')
+
+
+def clean_legacy_names(src):
+    """The template carries no old technical names (owner, 2026-12-09): the carry-over list is emptied and the marked
+    block of index.html (it moves old browser keys) is dropped. Then no file may still name the first client."""
+    with open(os.path.join(src, 'server', 'core', 'legacy-names.mjs'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(LEGACY_EMPTY)
+    html = os.path.join(src, 'index.html')
+    text = open(html, encoding='utf-8', newline='').read()
+    start, end = text.find('/* legacy-names:start */'), text.find('/* legacy-names:end */')
+    if start != -1 and end != -1:
+        line_start = text.rfind('\n', 0, start) + 1
+        line_end = text.find('\n', end) + 1
+        text = text[:line_start] + text[line_end:]
+        open(html, 'w', encoding='utf-8', newline='').write(text)
+    root = os.path.dirname(src)
+    left = []
+    for folder, _, names in os.walk(root):
+        if os.sep + 'node_modules' in folder or os.sep + '.git' in folder:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                if 'regina' in open(path, encoding='utf-8', errors='ignore').read().lower() or 'regina' in name.lower():
+                    left.append(os.path.relpath(path, root))
+            except OSError:
+                pass
+    if left:
+        sys.exit('the template tree still names Regina in: ' + ', '.join(sorted(left)))
 
 
 def main():

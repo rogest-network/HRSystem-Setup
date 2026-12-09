@@ -2,16 +2,18 @@
 # every table (CREATE TABLE IF NOT EXISTS, with its keys), every column (ADD COLUMN IF NOT EXISTS),
 # every index (ADD [UNIQUE] INDEX IF NOT EXISTS), plus the data steps the app no longer does itself
 # (old manager permissions -> today's keys). Safe to run more than once. Only for databases older than V2.5 (history).
-# usage: python catchup_sql.py <version> <output.sql>   (reads ../Source/DatabaseSchema.sql)
+# usage: python catchup_sql.py <version> <output.sql> ["Company name"]   (reads ../Source/DatabaseSchema.sql)
 # Regenerate it whenever DatabaseSchema.sql changes; ship it in Setup/Versions/V<x>/.
 import re, sys, os
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'Claude Studio', 'Source')
 schema = open(os.path.join(SRC, 'DatabaseSchema.sql'), encoding='utf-8').read()
 version = sys.argv[1]
 out_path = sys.argv[2]
+# The company's name for the resignation letter (only written when given; it can also be set at /developer).
+company = sys.argv[3].strip() if len(sys.argv) > 3 else ''
 
-# today's permission keys, straight from the server config
-cfg = open(os.path.join(SRC, 'server', 'core', 'config.mjs'), encoding='utf-8').read()
+# today's permission keys, straight from the shared list the server uses
+cfg = open(os.path.join(SRC, 'src', 'shared', 'managerPermissions.js'), encoding='utf-8').read()
 m = re.search(r'export const MANAGER_PERMISSION_KEYS = \[(.*?)\];', cfg, re.S)
 keys = re.findall(r"'([a-z_]+)'", m.group(1))
 LEGACY = {
@@ -47,7 +49,7 @@ engine = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
 
 L = []
 w = L.append
-w(f'-- Regina.HR {version} | ONE-TIME SQL (catch-up) | old databases only')
+w(f'-- HRSystem {version} | ONE-TIME SQL (catch-up) | old databases only')
 w('-- For an EXISTING database of ANY earlier version. Run it ONCE, BEFORE uploading the new zip:')
 w('--   phpMyAdmin -> click the database (NOT information_schema) -> SQL -> paste -> Go.')
 w('-- It replaces every earlier one-time script (Pajisjet, V1.4, V2, V2.1, V2.2): from this version on the')
@@ -76,10 +78,12 @@ for t, spec in tables.items():
             kind = 'UNIQUE INDEX' if km.group(1) == 'UNIQUE KEY' else 'INDEX'
             w(f'ALTER TABLE `{t}` ADD {kind} IF NOT EXISTS `{km.group(2)}` {km.group(3)};')
 w('')
-w('-- Company name on the resignation letter (only when still empty; can be changed at /developer).')
-w("INSERT INTO `hrsystem_developer_settings` (`setting_key`, `setting_value`) VALUES ('company_name', 'Regina Center SH.P.K.')")
-w("ON DUPLICATE KEY UPDATE `setting_value` = IF(`setting_value` = '', VALUES(`setting_value`), `setting_value`);")
-w('')
+if company:
+    w('-- Company name on the resignation letter (only when still empty; can be changed at /developer).')
+    name = company.replace("\\", "\\\\").replace("'", "''")
+    w(f"INSERT INTO `hrsystem_developer_settings` (`setting_key`, `setting_value`) VALUES ('company_name', '{name}')")
+    w("ON DUPLICATE KEY UPDATE `setting_value` = IF(`setting_value` = '', VALUES(`setting_value`), `setting_value`);")
+    w('')
 w('-- 4. Manager permissions: a JSON list of today\'s keys. Earlier versions also read')
 w('--    * an empty value as "every permission" (managers from before permissions existed),')
 w('--    * a {"key": true} object, and old keys such as "employees_manage".')
