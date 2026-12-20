@@ -8,7 +8,7 @@ Prints OK / WARN / FAIL lines for:
   3. GitHub (Regina: every local version has its Release and the asset has the local size; Template: ONE Release with the current number;
      Setup repo: newest Release; Dashboard: the version in manager/server.mjs is the newest commit and has a tag);
   4. Source against the released Regina main (which files are changed and NOT released yet);
-  5. code hygiene (files over 800 lines, migrations against the schema list).
+  5. code hygiene (files over 900 lines = FAIL, the strict limit; aim for 800; migrations against the schema list).
 Needs `gh` signed in (read-only calls). It is the automatic half of the audit: the manual half is in HANDBOOK.md section 8.
 """
 import filecmp, io, json, os, re, subprocess, sys, tarfile, tempfile, zipfile
@@ -175,16 +175,24 @@ def check_unreleased():
 
 def check_hygiene():
     print('\n== 5. Code hygiene')
-    big = []
+    big, near = [], []
     for top in ('src', 'server', 'server.mjs'):
         p = os.path.join(SRC, top)
         files = [p] if os.path.isfile(p) else [os.path.join(d, f) for d, _, fs in os.walk(p) for f in fs]
         for f in files:
-            if f.endswith(('.js', '.jsx', '.mjs', '.css')):
+            if f.endswith(('.js', '.jsx', '.mjs')):
                 n = read(f).count('\n') + 1
-                if n > 800 and 'i18n' not in f:   # the translation dictionaries are data tables, one row per text
+                # The translation dictionaries are data tables (one row per text) and the stylesheet is the whole look in ONE
+                # file by the owner's order (src/styles/app.css): neither is held to the code limit.
+                if 'i18n' in f or f.endswith('.css'):
+                    continue
+                if n > 900:       # the strict limit (owner, 2026-12-20: "900 should be strict")
                     big.append(f'{os.path.relpath(f, SRC)} ({n})')
-    say('OK' if not big else 'WARN', 'files over 800 lines: ' + (', '.join(big) if big else 'none'))
+                elif n > 800:     # allowed, but 800 is the aim
+                    near.append(f'{os.path.relpath(f, SRC)} ({n})')
+    say('OK' if not big else 'FAIL', 'files over 900 lines (strict limit): ' + (', '.join(big) if big else 'none'))
+    if near:
+        say('OK', 'files between 800 and 900 lines (allowed, aim for 800): ' + ', '.join(near))
     mig = sorted(f[:-4] for f in os.listdir(os.path.join(SRC, 'migrations')) if f.endswith('.sql'))
     schema = read(os.path.join(SRC, 'DatabaseSchema.sql'))
     missing = [m for m in mig if m not in schema]
