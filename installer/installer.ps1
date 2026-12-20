@@ -163,6 +163,8 @@ try {
             Write-Host "Po shkarkohet $($asset.name) ($repoName, $($rel.tag_name))..."
             Save-ReleaseAsset $asset.url $ghToken $zipTemp
             if ((Get-Item $zipTemp).Length -ne $asset.size) { throw 'Shkarkimi nuk u plotesua.' }
+            # Which build of the Release this is (the updater's marker): without it the dashboard offered "2.0.0" again right after the install (2026-12-21).
+            $script:AssetMark = "$($asset.id):$($asset.updated_at)"
             $downloaded = Join-Path $env:TEMP 'hrsystem-payload'
             if (Test-Path $downloaded) { Remove-Item $downloaded -Recurse -Force }
             Expand-Archive -Path $zipTemp -DestinationPath $downloaded -Force
@@ -413,6 +415,7 @@ try {
     $releaseDir = Join-Path $script:Releases $version
     New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
     Copy-Item -Path (Join-Path $payload '*') -Destination $releaseDir -Recurse -Force
+    if ($script:AssetMark) { Set-Content -Path (Join-Path $releaseDir '.asset') -Value $script:AssetMark -NoNewline }
 
     $appPort = Get-AppPort
     if ($appPort -ne 3000) { Warn "Porti 3000 eshte i zene nga nje program tjeter: aplikacioni perdor portin $appPort (ruhet ne .env dhe nuk nderrohet me update)." }

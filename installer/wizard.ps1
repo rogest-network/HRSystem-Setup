@@ -470,7 +470,11 @@ function ConvertTo-BrandImage([string]$path, [string]$kind) {
 }
 # The plain HRSystem logo (600x200) and icon (512x512), drawn here when no picture was chosen.
 function New-DefaultBrandImage([string]$kind) {
-    $indigo = [System.Drawing.ColorTranslator]::FromHtml('#4F46E5')
+    # No logo chosen: the short business name in the program's navy (2026-12-21: it was "HRSystem" in the old indigo whatever the name was)
+    $indigo = [System.Drawing.ColorTranslator]::FromHtml('#1B2B4B')
+    $name = if ($S.Brand -and $S.Brand.Trim().Length -ge 2) { $S.Brand.Trim() } else { 'HRSystem' }
+    $words = @($name -split '\s+' | Where-Object { $_ })
+    $initials = if ($words.Count -ge 2) { ($words[0].Substring(0, 1) + $words[1].Substring(0, 1)).ToUpper() } else { $name.Substring(0, [math]::Min(2, $name.Length)).ToUpper() }
     $icon = ($kind -eq 'icon')
     $bmp = if ($icon) { New-Object System.Drawing.Bitmap(512, 512, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb) } else { New-Object System.Drawing.Bitmap(600, 200, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb) }
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -480,12 +484,13 @@ function New-DefaultBrandImage([string]$kind) {
     if ($icon) {
         $g.Clear($indigo)
         $f = New-Object System.Drawing.Font('Segoe UI', 200, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-        $g.DrawString('HR', $f, [System.Drawing.Brushes]::White, $rect, $fmt)
+        $g.DrawString($initials, $f, [System.Drawing.Brushes]::White, $rect, $fmt)
     } else {
         $g.Clear([System.Drawing.Color]::Transparent)
-        $f = New-Object System.Drawing.Font('Segoe UI', 96, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+        $size = 96
+        do { $f = New-Object System.Drawing.Font('Segoe UI', $size, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel); $size -= 4 } while ($size -gt 24 -and $g.MeasureString($name, $f).Width -gt 580)
         $br = New-Object System.Drawing.SolidBrush($indigo)
-        $g.DrawString('HRSystem', $f, $br, $rect, $fmt)
+        $g.DrawString($name, $f, $br, $rect, $fmt)
     }
     $g.Dispose()
     $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
