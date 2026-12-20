@@ -558,6 +558,9 @@ function Invoke-OwnerSetup {
             Invoke-RestMethod -Uri ($base + '/api/developer/unlock') -Method Post -Headers @{ Origin = $origin } -ContentType 'application/json' -Body $unlock -SessionVariable ses -TimeoutSec 20 | Out-Null
             $set = @{ brandName = $S.Brand; shortName = $S.Short; description = $desc; loginHeading = $head; companyName = $S.Company } | ConvertTo-Json -Compress
             Invoke-RestMethod -Uri ($base + '/api/developer/settings') -Method Put -Headers @{ Origin = $origin } -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($set)) -WebSession $ses -TimeoutSec 20 | Out-Null
+            # No logo chosen: the setup had to send one, so it is removed again and the app writes the business name as text, black in light
+            # mode and white in dark mode (2026-12-21: a picture of the name kept one colour in both).
+            if (-not $S.LogoName) { Invoke-RestMethod -Uri ($base + '/api/developer/assets/logo') -Method Delete -Headers @{ Origin = $origin } -WebSession $ses -TimeoutSec 20 | Out-Null }
         } catch { }
         return ''
     } catch {
