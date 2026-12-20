@@ -804,7 +804,7 @@ function Show-Result([bool]$ok, [string]$detail) {
         $next = if ($S.SetupNote -eq 'IMPORTED') { 'Baza e të dhënave u importua. Hyni në aplikacion me llogarinë që ekziston në të.' } elseif ($S.SetupNote -eq 'LATER') { 'Përdoruesi i parë nuk u krijua: hapni aplikacionin te /setup për ta krijuar, ose importoni bazën e të dhënave nga Dashboard-i.' } elseif ($S.Existing -or $S.SetupNote -eq 'EXISTS') { 'Hapi tjetër: hapni aplikacionin dhe hyni me llogarinë ekzistuese.' } elseif ($S.SetupNote) { 'Pronari nuk u krijua vetë (' + $S.SetupNote + '). Hap aplikacionin te /setup dhe krijoje atje.' } else { 'Përdoruesi u krijua. Hyni në aplikacion me emrin "' + $S.User + '" dhe fjalëkalimin që zgjodhët.' }
         # PHP + phpMyAdmin (the dashboard's "Hap databazën"): ready, or the dashboard is still installing them by itself (no internet, slow PC)
         $dbLine = if ($S.DbTools -like 'READY|*') { 'gati (' + $S.DbTools.Substring(6) + ')' } else { 'Dashboard-i e instalon vetë pas pak (kërkon internet)' }
-        $lblDone.Text = ('Aplikacioni:  http://localhost:3000' + "`r`n" + 'Dashboard-i:  ' + $(if ($dashUrl) { $dashUrl } else { '(hapet nga shortcut-i "HRSystem Dashboard" në desktop)' }) + "`r`n" + 'phpMyAdmin:  ' + $dbLine + "`r`n`r`n" + $next + "`r`n" + 'Çelësat ruhen te skedari HRSystem-Keys.txt: ruajeni në një vend të sigurt.')
+        $lblDone.Text = ('Aplikacioni:  http://localhost:' + $(if ($S.AppPort) { $S.AppPort } else { 3000 }) + "`r`n" + 'Dashboard-i:  ' + $(if ($dashUrl) { $dashUrl } else { '(hapet nga shortcut-i "HRSystem Dashboard" në desktop)' }) + "`r`n" + 'phpMyAdmin:  ' + $dbLine + "`r`n`r`n" + $next + "`r`n" + 'Çelësat ruhen te skedari HRSystem-Keys.txt: ruajeni në një vend të sigurt.')
         $btnDash.Enabled = [bool]$dashUrl; $btnKeys.Visible = $true; $btnApp.Visible = $true; $btnDash.Visible = $true
     } else {
         $title.Text = 'Instalimi nuk u krye'; $title.ForeColor = $cBad
@@ -821,6 +821,8 @@ function Complete-Install {
     if ($code -eq 0 -and $text -match '=== READY ===') {
         # The installer's last step says whether PHP + phpMyAdmin are ready: "DBTOOLS=READY|phpMyAdmin 5.2.3, PHP 8.3.36" or "DBTOOLS=LATER|<why>".
         $dbm = [regex]::Match($text, '(?m)^DBTOOLS=(READY|LATER)\|(.*?)\s*$')
+        # The installer names the app's port (3000, or the next free one when 3000 was taken; kept in .env for ever)
+        $pm = [regex]::Match($text, '(?m)^APPPORT=(\d+)\s*$'); $S.AppPort = if ($pm.Success) { [int]$pm.Groups[1].Value } else { 3000 }
         $S.DbTools = if ($dbm.Success -and $dbm.Groups[1].Value -eq 'READY') { 'READY|' + $dbm.Groups[2].Value } elseif ($dbm.Success) { 'LATER' } else { '' }
         $script:Pct = 98; $script:Label = 'Krijimi i pronarit'; Update-Progress; [System.Windows.Forms.Application]::DoEvents()
         $S.SetupNote = if ($S.Existing) { '' } elseif ($S.SqlFile) { Invoke-DatabaseImport } elseif ($S.Later) { 'LATER' } else { Invoke-OwnerSetup }
@@ -856,7 +858,7 @@ function Read-PasswordDialog([string]$prompt) {
     return ''
 }
 $btnDash.Add_Click({ $uf = Join-Path $S.Folder 'dashboard-url.txt'; if (Test-Path $uf) { Start-Process ((Get-Content $uf -Raw).Trim()) } })
-$btnApp.Add_Click({ $u = 'http://localhost:3000'; if ($S.SetupNote -and $S.SetupNote -ne 'EXISTS') { $u += '/setup' }; Start-Process $u })
+$btnApp.Add_Click({ $u = 'http://localhost:' + $(if ($S.AppPort) { $S.AppPort } else { 3000 }); if ($S.SetupNote -and $S.SetupNote -ne 'EXISTS') { $u += '/setup' }; Start-Process $u })
 $btnKeys.Add_Click({ $k = Join-Path $S.Folder 'HRSystem-Keys.txt'; if (Test-Path $k) { Start-Process notepad.exe $k } })
 $btnLog.Add_Click({ if (Test-Path $log) { Start-Process notepad.exe $log } })
 $btnRetry.Add_Click({ $title.ForeColor = $cText; Show-Page 5; Start-Install })

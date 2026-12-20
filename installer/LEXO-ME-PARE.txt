@@ -8,7 +8,7 @@ HRSystem per Windows: nje setup, nje updater, nje importues SQL
    butoni "Hap databazen"). Pa internet ato instalohen me vone vete nga dashboard-i. Ne fund te pyet (mund t'i kalosh me Enter):
      - Tunnel Token i Cloudflare: per ta hapur HRSystem nga interneti me adrese tende (nuk duhet vegel tjeter).
      - GitHub token i llogarise (jo per cdo repo): ne faqen e pare zgjidh programin (repon) nga lista (pa fushe tokeni: celesi merret nga USB); update.bat merr vete versionet e reja prej saj. Me nje fine-grained key per te gjitha repot (Contents: Read-only) ne USB (setup-token.txt prane Install.bat te USB-se), lista mbushet vete: vetem Vazhdo dhe zgjidh programin. Programi i zgjedhur mbyllet (locked): perditesimet mbeten gjithmone ne ate repo; tokeni ruhet i enkriptuar dhe nuk shfaqet.
-   Pas instalimit hapet http://localhost:3000/setup.
+   Pas instalimit hapet http://localhost:3000/setup (nese porti 3000 eshte i zene, instalimi merr portin e lire te radhes dhe e shkruan ne fund; ai port mbetet gjithmone).
 
 2. PERDITESIMI (sa here ka version te ri)
    update.bat            merr versionin e fundit nga GitHub dhe e instalon (backup i databazes, build, SQL i versionit,

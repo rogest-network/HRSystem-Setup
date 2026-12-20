@@ -53,6 +53,22 @@ function Get-FreeTcpPort([int]$Start = 3307, [int]$End = 3399) {
     }
     throw "Nuk u gjet port i lire per MySQL ne rangun $Start-$End."
 }
+# The app's port (2026-12-21): an installation keeps the PORT of its .env for ever (updates, the dashboard and the start-up task read it
+# there); a new installation takes 3000, or the next free port when 3000 is taken by another program. A port held by this installation's
+# own server (an earlier attempt) counts as free: that server is stopped before the new one starts.
+function Get-AppPort {
+    if (Test-Path $envFile) {
+        $pl = Get-Content $envFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^PORT=\d+\s*$' } | Select-Object -First 1
+        if ($pl) { return [int]($pl -replace '^PORT=', '').Trim() }
+    }
+    for ($p = 3000; $p -le 3099; $p++) {
+        $owner = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (!$owner) { return $p }
+        $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.OwningProcess)" -ErrorAction SilentlyContinue).CommandLine
+        if ($cmd -and $cmd -like "*$installRoot*server.mjs*" -and $cmd -notlike '*\manager\*') { return $p }
+    }
+    throw 'Nuk u gjet port i lire per aplikacionin (3000-3099).'
+}
 function Wait-MySQL([string]$Mysql, [string]$Password = '') {
     $old = $env:MYSQL_PWD
     $env:MYSQL_PWD = $Password
@@ -398,8 +414,11 @@ try {
     New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
     Copy-Item -Path (Join-Path $payload '*') -Destination $releaseDir -Recurse -Force
 
+    $appPort = Get-AppPort
+    if ($appPort -ne 3000) { Warn "Porti 3000 eshte i zene nga nje program tjeter: aplikacioni perdor portin $appPort (ruhet ne .env dhe nuk nderrohet me update)." }
+    else { Ok 'Aplikacioni perdor portin 3000.' }
     $envLines = @(
-        'PORT=3000'
+        "PORT=$appPort"
         'DB_HOST=127.0.0.1'
         "DB_PORT=$mysqlPort"
         "DB_NAME=$dbName"
@@ -428,8 +447,8 @@ try {
         "APP_SECRET=$appSecret"
         "SETUP_TOKEN=$setupToken"
         ''
-        'LOCAL_URL=http://localhost:3000'
-        'SETUP_URL=http://localhost:3000/setup'
+        "LOCAL_URL=http://localhost:$appPort"
+        "SETUP_URL=http://localhost:$appPort/setup"
         "INSTALL_PATH=$installRoot"
     )
     Set-Content -Path $keyFile -Value ($keyLines -join [Environment]::NewLine) -Encoding utf8
@@ -521,11 +540,11 @@ try {
 
     Banner 'Health check'
     # Up to 3 minutes: the first start on a slow PC can take longer than one (2026-12-21: a new install failed at 60 s and was healthy soon after).
-    $healthy = Wait-Health 3000 180
+    $healthy = Wait-Health $appPort 180
     if (!$healthy) {
-        $answer = try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3000/api/health' -TimeoutSec 5).Content } catch { $_.Exception.Message }
+        $answer = try { (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$appPort/api/health" -TimeoutSec 5).Content } catch { $_.Exception.Message }
         $serverDetail = if (Test-Path $serverLog) { (Get-Content $serverLog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ' } else { 'HRSystem-Server.log nuk u krijua.' }
-        throw "HRSystem server nuk u be healthy ne portin 3000. Pergjigja: $answer. Server: $serverDetail"
+        throw "HRSystem server nuk u be healthy ne portin $appPort. Pergjigja: $answer. Server: $serverDetail"
     }
 
     # Only after the server has proven healthy, create the startup task.
@@ -608,7 +627,7 @@ try {
     # ---- Optional: the Cloudflare Tunnel (was network-Install.bat), in the same setup ----
     Banner 'Rrjeti: Cloudflare Tunnel (opsionale)'
     Write-Host 'Nese do qe HRSystem te hapet nga interneti me adrese tende (p.sh. https://staff.domaini-yt.com):' -ForegroundColor Yellow
-    Write-Host '  krijo nje Tunnel ne Cloudflare (Zero Trust > Networks > Tunnels), shto Public Hostname me shenjestre http://localhost:3000,' -ForegroundColor Yellow
+    Write-Host "  krijo nje Tunnel ne Cloudflare (Zero Trust > Networks > Tunnels), shto Public Hostname me shenjestre http://localhost:$appPort," -ForegroundColor Yellow
     Write-Host '  dhe paste ketu Tunnel Token (ose komanden "cloudflared service install ..."). Enter = kalo, mund ta shtosh me vone.' -ForegroundColor Yellow
     $tunnelInput = if ($script:Auto) { ([string]$env:HRSYSTEM_TUNNEL_TOKEN).Trim() } else { (Read-Secret 'Cloudflare Tunnel Token (ose komanda cloudflared service install ...). Shtyp Kalo nese s do ta vendosesh tani.').Trim() }
     $tunnelDone = $false
@@ -697,6 +716,7 @@ try {
     }
 
     try { Stop-Transcript | Out-Null } catch {}   # the log must not hold the keys shown below
+    Write-Host "APPPORT=$appPort"
     Banner 'READY'
     Write-Host "HRSystem $version u instalua ne $installRoot" -ForegroundColor Green
     Write-Host "MySQL service: HRSystemMySQL / port $mysqlPort" -ForegroundColor Green

@@ -88,7 +88,9 @@ All of them open as Administrator and end with **SUKSES** or **GABIM** (details 
 `<install>\` (default `C:\HRSystem\`: releases, `current.txt`, `.env`, `HRSystem-Keys.txt`, the launcher `start-hrsystem.ps1`, the scripts, logs,
 `manager\` = the dashboard, `tools\` = PHP + phpMyAdmin) and `<install>Data\` (the MySQL data folder and the backups). The Task Scheduler task
 `HRSystem` starts the launcher at Windows start (as SYSTEM); the launcher starts the release named in `current.txt` and starts it again if it stops.
-MySQL is the service `HRSystemMySQL` (a free port from 3307). `github.token` is encrypted with Windows DPAPI (this machine) and readable by
+MySQL is the service `HRSystemMySQL` (a free port from 3307). The app listens on `PORT` of `.env`: a new installation takes 3000, or
+the next free port up to 3099 when another program holds 3000; the port is kept for ever (updates, the dashboard and the start-up task read it
+from `.env`) and is shown on the last page of the setup window, in `HRSystem-Keys.txt` and in the tunnel hint. The health check waits up to 3 minutes. `github.token` is encrypted with Windows DPAPI (this machine) and readable by
 administrators only. Only `.env`, `HRSystem-Keys.txt`, `github.token` and `tools\phpmyadmin-data` are closed to other Windows users.
 
 ## Database tools: Visual C++ runtime, PHP, phpMyAdmin
