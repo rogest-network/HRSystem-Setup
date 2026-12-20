@@ -510,6 +510,18 @@ $btnIcon.Add_Click({ Pick-Brand 'icon' })
 
 # After the install the first owner and the business are created in the running app, the same call the /setup page makes (SETUP_TOKEN from HRSystem-Keys.txt).
 # Returns '' when done, 'EXISTS' when the app already has an owner, otherwise the reason.
+# True only when the installed app answers that it already has an owner (/api/setup ready = false). Not running or no answer = false,
+# so the owner is asked; creating it later answers "EXISTS" when there was one after all.
+function Test-HasOwner {
+    try {
+        $port = 3000
+        $envf = Join-Path $S.Folder '.env'
+        if (-not $S.Folder) { $envf = Join-Path ($txtFolder.Text.Trim().TrimEnd('\') + '\') '.env' }
+        if (Test-Path $envf) { $pl = Get-Content $envf -ErrorAction SilentlyContinue | Where-Object { $_ -match '^PORT=\d+' } | Select-Object -First 1; if ($pl) { $port = [int]($pl -replace '^PORT=', '') } }
+        $st = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/api/setup') -TimeoutSec 4
+        return ($st.ready -eq $false)
+    } catch { return $false }
+}
 function Invoke-OwnerSetup {
     try {
         $keys = Join-Path $S.Folder 'HRSystem-Keys.txt'
@@ -744,7 +756,9 @@ $btnNext.Add_Click({
     if ($i -eq 6) { $form.Close(); return }
     if (-not (Test-Page $i)) { return }
     if ($i -eq 4) { Show-Page 5; Start-Install; return }
-    if ($i -eq 1 -and $S.Existing) { Show-Page 4; return }   # an existing installation already has its owner: no questions
+    # An existing installation skips the owner and business only when its app already has an owner (2026-12-21: an install that failed
+    # before the owner was created was found as "existing" on the next run, so the owner was never made and /setup asked for it again).
+    if ($i -eq 1 -and $S.Existing) { if (Test-HasOwner) { Show-Page 4; return } else { $S.Existing = $false } }
     if ($i -eq 2 -and $S.Later) { Show-Page 4; return }       # owner and business are created later
     Show-Page ($i + 1)
 })
