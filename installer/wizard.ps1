@@ -100,17 +100,14 @@ for ($i = 0; $i -lt $info0.Count; $i++) {
     $null = Add-Label $pages[0] $info0[$i] 26 (66 + $i * 28) 460 24
 }
 $verText = if ($appVersion) { 'Versioni: ' + $appVersion } else { '' }
-# The program: one GitHub token of the account (classic or the signed-in GitHub CLI) is enough; "Lidhu" lists the HRSystem programs it reaches
-# and the owner picks one (owner, 2026-12-07: no fine-grained token per repository, choose the repository directly).
-$null = Add-Label $pages[0] 'Token GitHub' 0 160 300 20 $fB
-$txtToken = Add-Input $pages[0] 0 184 380 $true; $txtToken.MaxLength = 200
-$btnConnect = Add-Button $pages[0] 'Lidhu' 388 183 102 30
-$null = Add-Label $pages[0] 'Programi' 0 224 300 20 $fB
+# The program: the key on the USB stick (one fine-grained key for all repositories) lists the HRSystem programs it reaches and the owner
+# picks one. No token field (owner, 2026-12-20): the key is never typed here.
+$null = Add-Label $pages[0] 'Programi' 0 164 300 20 $fB
 $cmbRepo = New-Object System.Windows.Forms.ComboBox
-$cmbRepo.Location = New-Object System.Drawing.Point(0, 248); $cmbRepo.Size = New-Object System.Drawing.Size(490, 28); $cmbRepo.DropDownStyle = 'DropDownList'; $cmbRepo.Font = $fN
+$cmbRepo.Location = New-Object System.Drawing.Point(0, 188); $cmbRepo.Size = New-Object System.Drawing.Size(490, 28); $cmbRepo.DropDownStyle = 'DropDownList'; $cmbRepo.Font = $fN
 $cmbRepo.DisplayMember = 'Text'
 $pages[0].Controls.Add($cmbRepo)
-$lblRepo = Add-Label $pages[0] 'Shkruani tokenin e llogarisë GitHub dhe shtypni "Lidhu", pastaj zgjidhni programin.' 0 282 490 36 $fS $cMuted
+$lblRepo = Add-Label $pages[0] 'Po kërkohen programet...' 0 222 490 36 $fS $cMuted
 $null = Add-Label $pages[0] $verText 0 326 490 24 $fS $cMuted
 
 # The HRSystem repositories a token reaches, each with at least one version Release (never the Dashboard / Setup repos); the Template last.
@@ -133,10 +130,8 @@ function Get-RepoChoices([string]$Token) {
     }
     return $out
 }
-# The token typed here, else the signed-in GitHub CLI (never shown or stored by the window).
+# The key from the USB stick, else github-token.txt next to Install.bat, else the signed-in GitHub CLI (never shown or stored by the window).
 function Get-SetupToken {
-    $t = $txtToken.Text.Trim()
-    if ($t) { return $t }
     # One fine-grained key for all repositories, kept on the USB stick (owner, 2026-12-20): the stick's setup passes it on
     # (HRSYSTEM_GITHUB_TOKEN, from setup-token.txt next to Install.bat on the stick), or github-token.txt next to this Install.bat.
     if ($env:HRSYSTEM_GITHUB_TOKEN) { return ([string]$env:HRSYSTEM_GITHUB_TOKEN).Trim() }
@@ -148,30 +143,28 @@ function Get-SetupToken {
 }
 function Connect-Repos([bool]$Quiet = $false) {
     $token = Get-SetupToken
-    if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Shkruani tokenin GitHub.' }; return $false }
-    $form.Cursor = 'WaitCursor'; $btnConnect.Enabled = $false; $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Po lidhet me GitHub...'; $form.Refresh()
+    if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Mungon çelësi: vendoseni setup-token.txt pranë Install.bat në USB.' }; return $false }
+    $form.Cursor = 'WaitCursor'; $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Po lidhet me GitHub...'; $form.Refresh()
     try {
         $list = @(Get-RepoChoices $token)
         $cmbRepo.Items.Clear()
         foreach ($item in $list) { [void]$cmbRepo.Items.Add($item) }
         if ($list.Count) {
-            $cmbRepo.SelectedIndex = 0
+            $cmbRepo.SelectedIndex = -1   # nothing chosen by default (owner, 2026-12-20)
             $lblRepo.ForeColor = $cOk; $lblRepo.Text = "U gjetën $($list.Count) programe. Zgjidhni atë që do të instalohet."
             return $true
         }
-        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Ky token nuk arrin asnjë program HRSystem me version.'
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Çelësi nuk arrin asnjë program HRSystem me version.'
         return $false
     } catch {
         $cmbRepo.Items.Clear()
-        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Tokeni nuk u pranua nga GitHub ose nuk ka internet.'
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Çelësi nuk u pranua nga GitHub ose nuk ka internet.'
         return $false
-    } finally { $form.Cursor = 'Default'; $btnConnect.Enabled = $true }
+    } finally { $form.Cursor = 'Default' }
 }
-$btnConnect.Add_Click({ [void](Connect-Repos) })
 # With the GitHub CLI signed in on this PC the list is filled at once (no token to type).
 # With the key on the USB stick (or the GitHub CLI signed in) the list is filled at once: Next, pick the program, Next.
-$form.Add_Shown({ if (-not $Preview -and -not $SelfTest -and ($env:HRSYSTEM_GITHUB_TOKEN -or (Test-Path (Join-Path $here 'github-token.txt')) -or (Get-Command gh -ErrorAction SilentlyContinue))) { [void](Connect-Repos $true) } })
-$txtToken.Add_TextChanged({ if ($cmbRepo.Items.Count) { $cmbRepo.Items.Clear(); $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Shtypni "Lidhu" për të parë programet.' } })
+$form.Add_Shown({ if (-not $Preview -and -not $SelfTest) { [void](Connect-Repos) } })
 
 # ------------------------------------------------------------------ page 1: where
 $null = Add-Label $pages[1] 'Disku' 0 0 200 20 $fB
@@ -567,7 +560,8 @@ Kjo dosje ka tashmë një instalim: do të përditësohet dhe të dhënat ruhen.
 }
 function Test-Page([int]$i) {
     if ($i -eq 0) {
-        if (-not $cmbRepo.Items.Count -and $txtToken.Text.Trim()) { if (-not (Connect-Repos)) { return $false } }
+        if (-not $cmbRepo.Items.Count) { if (-not (Connect-Repos)) { return $false } }
+        if (-not $cmbRepo.SelectedItem) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Zgjidhni programin që do të instalohet.'; return $false }
         $S.Repo = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Repo } else { '' }
         $S.RepoText = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Text } else { '' }
         return $true
@@ -720,7 +714,7 @@ if ($Preview) {
     New-Item -ItemType Directory -Force -Path $Preview | Out-Null
     # drawn off screen: a window that is not shown draws none of its child controls
     $form.StartPosition = 'Manual'; $form.Location = New-Object System.Drawing.Point(-3000, 60); $form.ShowInTaskbar = $false
-    $form.Show(); [System.Windows.Forms.Application]::DoEvents()
+    $form.Show(); [System.Windows.Forms.Application]::DoEvents(); if (Get-SetupToken) { [void](Connect-Repos $true) }
     function Save-Shot([string]$name) {
         [System.Windows.Forms.Application]::DoEvents()
         $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
