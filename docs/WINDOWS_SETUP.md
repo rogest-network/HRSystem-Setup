@@ -10,6 +10,12 @@ asset of that repo. A new client is made with `scripts/new_client.py <Client>` (
 whose `client.json` names that repo). A Release re-published under the same number is installed as `<version>-b2`, `-b3` ... (marker `.asset` in
 the release folder).
 
+**Choosing the program (since 2026-12-07):** the first page of the setup window has a GitHub token field, a **Lidhu** button and a
+**Programi** list. One token of the account is enough (a classic token with `repo` read, or the signed-in GitHub CLI, which fills the list by
+itself): `Get-RepoChoices` lists every `HRSystem-*` repository the token reaches that has a `vX.Y.Z` Release (never Dashboard or Setup), the
+client repos first and the Template last as "versioni bazë". The chosen repo goes to the installer as `HRSYSTEM_REPO` and is saved to
+`update.json`; no fine-grained token per repository is needed. With no token the base program is installed as before.
+
 At install time `installer.ps1` downloads the newest Release of the **client's repo** when a token is available (`HRSYSTEM_GITHUB_TOKEN` from the
 USB bootstrap, `github-token.txt` next to `Install.bat`, or a signed-in `gh`; the repo is found from the token), otherwise of the **base program
 repo**. The repository is never fixed in the setup: `Find-Repo` in `wizard.ps1` and `Find-RepoFromToken` in `hr-common.ps1` try the client's own
@@ -23,8 +29,8 @@ install always has the newest dashboard. Only when that is unreachable (no inter
 ## The setup window
 `Install.bat` opens `files/wizard.ps1`, a WinForms "Next, Next" window (no console). It asks only what a person must decide: the **folder**, the
 **first owner** (user, name, password) and the **business** (name, short name, company name, login title, description, logo, icon). It does not ask
-for the database name, the GitHub token, the repository or the Cloudflare token: the database is named and made automatically, and a token put
-into the zip (`github-token.txt`) is read by the installer itself (otherwise one can be added later in the dashboard).
+for the database name or the Cloudflare token: the database is named and made automatically. The GitHub token and the program (repository) are
+optional on the first page (see "Choosing the program"); a token put into the zip (`github-token.txt`) is still read by the installer itself.
 
 Pages: Welcome, Location (drive list with free space, folder, data folder = `<folder>Data`; blocks Windows / Program Files / Users, needs 3 GB,
 warns about USB / external disks and refuses a second location when the `HRSystem` task already points elsewhere), User, Business, Summary,
@@ -119,8 +125,9 @@ from this installation's `tools\` folder (never another PHP on the PC) so the fo
 After that a new install is clean, and the export can be imported (Dashboard: *Importo databazen*, or `sql-import.bat`).
 
 ## The GitHub token
-A fine-grained token for the client's repository only, permission **Contents: Read-only**. It is entered on the computer itself (`Install.bat`,
-the dashboard) and stored encrypted.
+One token of the GitHub account that can read the client repositories (a classic token with `repo`, or a fine-grained one if preferred); the
+repository is chosen from the list in the setup window, so no per-repository token is needed. It is entered on the computer itself
+(`Install.bat`, the dashboard) and stored encrypted.
 
 ## Testing
 The scripts parse without errors; `HRSYSTEM_ROOT` / `HRSYSTEM_DATA` point the updater and the uninstall engine at a sandbox (no Administrator

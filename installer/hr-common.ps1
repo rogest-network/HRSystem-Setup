@@ -227,14 +227,20 @@ function Get-UpdateSettings {
       $j = Get-Content $script:UpdateConfig -Raw | ConvertFrom-Json
       if ($j.repo) { $settings.repo = [string]$j.repo }
       if ($j.channel) { $settings.channel = [string]$j.channel }
+      if ($j.locked) { $settings.locked = $true }
     } catch { }
   }
   return $settings
 }
 function Get-UpdateRepo { return (Get-UpdateSettings).repo }
-function Save-UpdateSettings([string]$Repo, [string]$Channel) {
+# "locked": the program was chosen in the setup (one key for all repositories, owner 2026-12-20): later updates stay on it, the key
+# never moves the installation to another repository.
+function Save-UpdateSettings([string]$Repo, [string]$Channel, [bool]$Locked = $false) {
+  if (-not $Locked) { $Locked = [bool](Get-UpdateSettings).locked }
   Remove-Item $script:UpdateConfig -Force -ErrorAction SilentlyContinue   # an old file with other permissions must not block the new one
-  Set-Content -Path $script:UpdateConfig -Value (@{ repo = $Repo; channel = $Channel } | ConvertTo-Json) -Encoding ascii
+  $data = @{ repo = $Repo; channel = $Channel }
+  if ($Locked) { $data.locked = $true }
+  Set-Content -Path $script:UpdateConfig -Value ($data | ConvertTo-Json) -Encoding ascii
 }
 
 # The repository the updates come from is the one the GitHub token can read (owner, 2026-10-22: not a repository fixed in the setup). A fine-grained token
@@ -268,6 +274,7 @@ function Find-RepoFromToken([string]$Token, [string]$Prefer = '') {
 }
 # The repo for an update: from the token; saved to update.json when it changed. When the token cannot list repositories the saved one stays.
 function Resolve-UpdateRepo([string]$Token, $Settings) {
+  if ($Settings.locked -and $Settings.repo) { return $Settings.repo }
   $found = Find-RepoFromToken $Token $Settings.repo
   if (-not $found) { return $Settings.repo }
   if ($found -ne $Settings.repo) { Save-UpdateSettings $found $Settings.channel; Write-Host "Repo i perditesimeve (nga tokeni): $found" }

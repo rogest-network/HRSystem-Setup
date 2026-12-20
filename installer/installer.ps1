@@ -645,7 +645,7 @@ try {
 
     # The repository for later updates: the one found from the token (HRSYSTEM_REPO / $repoName when a token was used), else client.json.
     $clientFileForUpdates = Join-Path $sourceRoot 'client.json'
-    if ($ghToken -and $repoName) { Save-UpdateSettings $repoName $channel }
+    if ($ghToken -and $repoName) { Save-UpdateSettings $repoName $channel ([bool]$env:HRSYSTEM_REPO) }
     elseif (Test-Path $clientFileForUpdates) {
         try {
             $cj = Get-Content $clientFileForUpdates -Raw | ConvertFrom-Json
