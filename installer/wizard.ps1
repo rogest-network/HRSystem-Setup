@@ -17,7 +17,7 @@ if (Test-Path $pkg) { try { $appVersion = (Get-Content $pkg -Raw | ConvertFrom-J
 
 # ------------------------------------------------------------------ look
 function Rgb([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
-$cDark = Rgb '#0F172A'; $cSide2 = Rgb '#1E293B'; $cAccent = Rgb '#4F46E5'; $cText = Rgb '#0F172A'; $cMuted = Rgb '#64748B'
+$cDark = Rgb '#0F1B33'; $cSide2 = Rgb '#1E293B'; $cAccent = Rgb '#1B2B4B'; $cAccentSoft = Rgb '#E8EDF6'; $cText = Rgb '#0F172A'; $cMuted = Rgb '#64748B'
 $cLine = Rgb '#E2E8F0'; $cSoft = Rgb '#F1F5F9'; $cOk = Rgb '#047857'; $cBad = Rgb '#B91C1C'; $cWarn = Rgb '#B45309'; $cWhite = Rgb '#FFFFFF'
 $fN = New-Object System.Drawing.Font('Segoe UI', 10)
 $fS = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -36,7 +36,11 @@ function Add-Button($parent, [string]$text, [int]$x, [int]$y, [int]$w, [int]$h, 
     $b = New-Object System.Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object System.Drawing.Point($x, $y); $b.Size = New-Object System.Drawing.Size($w, $h)
     $b.FlatStyle = 'Flat'; $b.Font = $fB; $b.Cursor = 'Hand'; $b.UseVisualStyleBackColor = $false
-    if ($primary) { $b.BackColor = $cAccent; $b.ForeColor = $cWhite; $b.FlatAppearance.BorderSize = 0 }
+    if ($primary) {
+        $b.BackColor = $cAccent; $b.ForeColor = $cWhite; $b.FlatAppearance.BorderSize = 0
+        # Windows draws the text of a disabled button grey, unreadable on navy: a disabled primary button turns pale instead
+        $b.Add_EnabledChanged({ $this.BackColor = if ($this.Enabled) { $cAccent } else { Rgb '#C9D1DF' } })
+    }
     else { $b.BackColor = $cWhite; $b.ForeColor = $cText; $b.FlatAppearance.BorderColor = $cLine }
     $parent.Controls.Add($b); return $b
 }
@@ -66,16 +70,42 @@ $side.Controls.Add($logoPic)
 $null = Add-Label $side 'Instalimi' 26 116 190 20 $fS (Rgb '#94A3B8')
 
 $stepNames = @('Mirë se vini', 'Vendi i instalimit', 'Përdoruesi', 'Biznesi', 'Përmbledhja', 'Instalimi', 'Përfundimi')
+# Steps as numbered circles (redesign 2026-12-20): done = green with a tick, current = white with the number, next = a thin ring.
+$script:CurStep = 0
 $stepLabels = @()
 for ($i = 0; $i -lt $stepNames.Count; $i++) {
-    $stepLabels += (Add-Label $side ('   ' + $stepNames[$i]) 24 (150 + $i * 36) 200 26 $fN (Rgb '#64748B'))
+    $stepLabels += (Add-Label $side $stepNames[$i] 62 (152 + $i * 40) 170 24 $fN (Rgb '#7C8BA5'))
 }
+$side.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic,Instance').SetValue($side, $true, $null)
+$side.Add_Paint({
+    param($sender, $e)
+    $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'ClearTypeGridFit'
+    $fNum = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
+    $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+    for ($k = 0; $k -lt $stepNames.Count; $k++) {
+        $r = New-Object System.Drawing.RectangleF(28, (150 + $k * 40), 24, 24)
+        if ($k -lt $script:CurStep) {
+            $g.FillEllipse((New-Object System.Drawing.SolidBrush (Rgb '#10B981')), $r)
+            $pen = New-Object System.Drawing.Pen ($cWhite, 2); $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
+            $g.DrawLines($pen, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(34.5, (162 + $k * 40))), (New-Object System.Drawing.PointF(38.5, (166 + $k * 40))), (New-Object System.Drawing.PointF(45.5, (158 + $k * 40)))))
+        } elseif ($k -eq $script:CurStep) {
+            $g.FillEllipse((New-Object System.Drawing.SolidBrush $cWhite), $r)
+            $g.DrawString([string]($k + 1), $fNum, (New-Object System.Drawing.SolidBrush $cAccent), $r, $sf)
+        } else {
+            $g.DrawEllipse((New-Object System.Drawing.Pen ((Rgb '#3B4A66'), 1.5)), $r)
+            $g.DrawString([string]($k + 1), $fNum, (New-Object System.Drawing.SolidBrush (Rgb '#7C8BA5')), $r, $sf)
+        }
+        if ($k -lt $stepNames.Count - 1) { $g.DrawLine((New-Object System.Drawing.Pen (Rgb '#2A3A58'), 1.5), 40, (176 + $k * 40), 40, (188 + $k * 40)) }
+    }
+})
 
-$title = Add-Label $form '' 270 26 500 36 $fH $cText
-$subtitle = Add-Label $form '' 270 66 500 40 $fN $cMuted
+$stepCount = Add-Label $form '' 270 22 500 18 (New-Object System.Drawing.Font('Segoe UI Semibold', 8.5)) (Rgb '#7C8BA5')
+$title = Add-Label $form '' 270 40 500 36 $fH $cText
+$subtitle = Add-Label $form '' 270 78 500 40 $fN $cMuted
 $bar = New-Object System.Windows.Forms.Panel
-$bar.Location = New-Object System.Drawing.Point(240, 500); $bar.Size = New-Object System.Drawing.Size(560, 90); $bar.BackColor = $cSoft
+$bar.Location = New-Object System.Drawing.Point(240, 500); $bar.Size = New-Object System.Drawing.Size(560, 90); $bar.BackColor = $cWhite
 $form.Controls.Add($bar)
+$hair = New-Object System.Windows.Forms.Panel; $hair.Location = New-Object System.Drawing.Point(0, 0); $hair.Size = New-Object System.Drawing.Size(560, 1); $hair.BackColor = $cLine; $bar.Controls.Add($hair)
 $credit = Add-Label $bar 'Krijuar nga Rogest Network' 290 62 250 18 $fS $cMuted
 $credit.TextAlign = 'MiddleRight'
 $btnCancel = Add-Button $bar 'Anulo' 20 13 100 34
@@ -257,33 +287,52 @@ $btnBrowse.Add_Click({
 
 # ------------------------------------------------------------------ page 2: the first owner
 # (owner, 2026-10-22: the setup asks only what a person must decide: the first owner and the business; the database, the tokens and the rest are automatic)
-$null = Add-Label $pages[2] 'Krijoni përdoruesin e parë (pronarin): me këtë llogari hyhet në aplikacion.' 0 0 490 22 $fN $cMuted
-$null = Add-Label $pages[2] 'Përdoruesi' 0 34 230 20 $fB
-$txtUser = Add-Input $pages[2] 0 58 230; $txtUser.MaxLength = 60
-$null = Add-Label $pages[2] 'Emri i pronarit' 250 34 240 20 $fB
-$txtOwner = Add-Input $pages[2] 250 58 240; $txtOwner.MaxLength = 120
-$null = Add-Label $pages[2] 'Fjalëkalimi' 0 104 230 20 $fB
-$txtPass = Add-Input $pages[2] 0 128 230 $true; $txtPass.MaxLength = 256
-$null = Add-Label $pages[2] 'Përsërite fjalëkalimin' 250 104 240 20 $fB
-$txtPass2 = Add-Input $pages[2] 250 128 240 $true; $txtPass2.MaxLength = 256
-$lblOwnerErr = Add-Label $pages[2] '' 0 176 490 44 $fS $cBad
-# "Later": no owner and no business now. The owner is then created on the app's /setup page, or a database is imported from the dashboard (owner, 2026-10-23).
-$chkLater = New-Object System.Windows.Forms.CheckBox
-$chkLater.Text = 'Do ta krijoj më vonë (nga faqja /setup ose nga Dashboard-i)'; $chkLater.Font = $fN; $chkLater.Location = New-Object System.Drawing.Point(0, 312); $chkLater.Size = New-Object System.Drawing.Size(490, 24)
-$pages[2].Controls.Add($chkLater)
-$chkLater.Add_CheckedChanged({ foreach ($c in @($txtUser, $txtOwner, $txtPass, $txtPass2)) { $c.Enabled = -not $chkLater.Checked }; $lblOwnerErr.Text = '' })
-# Import: a database dump (.sql, e.g. from phpMyAdmin or the dashboard's export) is loaded right after the install; it brings its own owner and business, so those are skipped.
-$btnImport = Add-Button $pages[2] 'Importo bazën e të dhënave (.sql)...' 0 266 210 32
-$lblImport = Add-Label $pages[2] '' 220 272 270 22 $fS $cMuted
+# Three clear ways (redesign 2026-12-20): create the owner now, bring everything from a database file, or create the owner later.
+$null = Add-Label $pages[2] 'Si krijohet pronari (përdoruesi i parë)?' 0 0 490 20 $fB
+function Add-Choice([string]$text, [int]$x, [int]$w) {
+    $r = New-Object System.Windows.Forms.RadioButton
+    $r.Text = $text; $r.Appearance = 'Button'; $r.TextAlign = 'MiddleCenter'; $r.FlatStyle = 'Flat'; $r.Font = $fB; $r.Cursor = 'Hand'
+    $r.Location = New-Object System.Drawing.Point($x, 26); $r.Size = New-Object System.Drawing.Size($w, 34)
+    $r.FlatAppearance.BorderColor = $cLine; $r.FlatAppearance.CheckedBackColor = $cAccentSoft; $r.BackColor = $cWhite; $r.ForeColor = $cText
+    $pages[2].Controls.Add($r); return $r
+}
+$rbNow = Add-Choice 'Tani' 0 150
+$rbImport = Add-Choice 'Nga një databazë (.sql)' 158 180
+$rbLater = Add-Choice 'Më vonë' 346 144
+$pnlNow = New-Object System.Windows.Forms.Panel; $pnlNow.Location = New-Object System.Drawing.Point(0, 76); $pnlNow.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlNow)
+$null = Add-Label $pnlNow 'Përdoruesi' 0 0 230 20 $fB
+$txtUser = Add-Input $pnlNow 0 24 230; $txtUser.MaxLength = 60
+$null = Add-Label $pnlNow 'Emri i pronarit' 250 0 240 20 $fB
+$txtOwner = Add-Input $pnlNow 250 24 240; $txtOwner.MaxLength = 120
+$null = Add-Label $pnlNow 'Fjalëkalimi' 0 70 230 20 $fB
+$txtPass = Add-Input $pnlNow 0 94 230 $true; $txtPass.MaxLength = 256
+$null = Add-Label $pnlNow 'Përsërite fjalëkalimin' 250 70 240 20 $fB
+$txtPass2 = Add-Input $pnlNow 250 94 240 $true; $txtPass2.MaxLength = 256
+$null = Add-Label $pnlNow 'Përdoruesi: 3-60 shkronja, numra ose . _ -   ·   Fjalëkalimi: të paktën 4 shkronja (më mirë 8 ose më shumë).' 0 134 490 40 $fS $cMuted
+$lblOwnerErr = Add-Label $pnlNow '' 0 178 490 44 $fS $cBad
+$pnlImport = New-Object System.Windows.Forms.Panel; $pnlImport.Location = New-Object System.Drawing.Point(0, 76); $pnlImport.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlImport)
+$null = Add-Label $pnlImport 'Zgjidhni një backup (.sql) nga Dashboard-i ose phpMyAdmin. Pronari, biznesi dhe të gjitha të dhënat merren nga ai skedar.' 0 0 490 40 $fN $cMuted
+$btnImport = Add-Button $pnlImport 'Zgjidh skedarin...' 0 50 160 32
+$lblImport = Add-Label $pnlImport 'Asnjë skedar i zgjedhur.' 170 57 320 22 $fS $cMuted
+$lblImportErr = Add-Label $pnlImport '' 0 96 490 24 $fS $cBad
+$pnlLater = New-Object System.Windows.Forms.Panel; $pnlLater.Location = New-Object System.Drawing.Point(0, 76); $pnlLater.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlLater)
+$null = Add-Label $pnlLater 'Instalohet pa asnjë përdorues. Pronarin dhe biznesin i krijoni pas instalimit, te faqja /setup e aplikacionit ose nga Dashboard-i.' 0 0 490 44 $fN $cMuted
+# (kept for the rest of the window: "later" = no owner and no business now; an imported database brings its own)
+$chkLater = New-Object System.Windows.Forms.CheckBox; $chkLater.Visible = $false; $pages[2].Controls.Add($chkLater)
+function Update-OwnerMode {
+    $pnlNow.Visible = $rbNow.Checked; $pnlImport.Visible = $rbImport.Checked; $pnlLater.Visible = $rbLater.Checked
+    $chkLater.Checked = -not $rbNow.Checked
+    if (-not $rbImport.Checked) { $S.SqlFile = ''; $lblImport.Text = 'Asnjë skedar i zgjedhur.' }
+    $lblOwnerErr.Text = ''; $lblImportErr.Text = ''
+}
+foreach ($r in @($rbNow, $rbImport, $rbLater)) { $r.Add_CheckedChanged({ if ($this.Checked) { Update-OwnerMode } }) }
 $btnImport.Add_Click({
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = 'Zgjidh databazën (.sql)'; $dlg.Filter = 'SQL (*.sql)|*.sql|Të gjitha (*.*)|*.*'
     if ($dlg.ShowDialog() -ne 'OK') { return }
-    $S.SqlFile = $dlg.FileName; $lblImport.Text = [System.IO.Path]::GetFileName($dlg.FileName)
-    $chkLater.Checked = $true
+    $S.SqlFile = $dlg.FileName; $lblImport.Text = [System.IO.Path]::GetFileName($dlg.FileName); $lblImport.ForeColor = $cOk; $lblImportErr.Text = ''
 })
-$chkLater.Add_CheckedChanged({ if (-not $chkLater.Checked) { $S.SqlFile = ''; $lblImport.Text = '' } })
-$null = Add-Label $pages[2] 'Përdoruesi: 3-60 shkronja, numra ose . _ -   ·   Fjalëkalimi: të paktën 4 shkronja (më mirë 8 ose më shumë).' 0 226 490 40 $fS $cMuted
+$rbNow.Checked = $true; Update-OwnerMode
 function Test-Owner {
     $u = $txtUser.Text.Trim(); $n = $txtOwner.Text.Trim()
     if ($u -notmatch '^[A-Za-z0-9_.\-]{3,60}$') { return 'Emri i përdoruesit: 3-60 shkronja, numra ose . _ - (pa hapësira).' }
@@ -449,11 +498,15 @@ function Invoke-DatabaseImport {
 }
 
 # ------------------------------------------------------------------ page 4: summary
+# The choices as one card with a line between the rows (redesign 2026-12-20).
+$sumCard = New-Object System.Windows.Forms.Panel; $sumCard.Location = New-Object System.Drawing.Point(0, 0); $sumCard.Size = New-Object System.Drawing.Size(490, 218); $sumCard.BackColor = $cSoft
+$pages[4].Controls.Add($sumCard)
 $summaryRows = @()
 for ($i = 0; $i -lt 6; $i++) {
-    $summaryRows += ,@((Add-Label $pages[4] '' 0 (2 + $i * 30) 170 24 $fB $cMuted), (Add-Label $pages[4] '' 176 (2 + $i * 30) 320 24 $fN $cText))
+    $summaryRows += ,@((Add-Label $sumCard '' 16 (10 + $i * 34) 150 24 $fS $cMuted), (Add-Label $sumCard '' 170 (9 + $i * 34) 310 24 $fB $cText))
+    if ($i -lt 5) { $ln = New-Object System.Windows.Forms.Panel; $ln.Location = New-Object System.Drawing.Point(16, (39 + $i * 34)); $ln.Size = New-Object System.Drawing.Size(458, 1); $ln.BackColor = $cLine; $sumCard.Controls.Add($ln) }
 }
-$lblSummary = Add-Label $pages[4] '' 0 198 490 110 $fN $cMuted
+$lblSummary = Add-Label $pages[4] '' 0 232 490 110 $fS $cMuted
 
 # ------------------------------------------------------------------ page 5: installing
 $lblStep = Add-Label $pages[5] 'Po përgatitet...' 0 4 490 26 $fB
@@ -518,18 +571,21 @@ function Show-Page([int]$i) {
     $heads = @(
         @('Mirë se vini', 'Instalimi i HRSystem në disa hapa të thjeshtë.'),
         @('Vendi i instalimit', 'Zgjidhni diskun dhe dosjen. Të dhënat ruhen në një dosje pranë saj.'),
-        @('Përdoruesi i parë', 'Me këtë llogari hyhet në aplikacion. Baza e të dhënave konfigurohet automatikisht.'),
-        @('Biznesi', 'Emrat, logoja dhe ikona e aplikacionit (të gjitha opsionale).'),
+        @('Përdoruesi i parë', 'Llogaria e pronarit, me të cilën hyhet në aplikacion.'),
+        @('Biznesi', 'Emri, logoja dhe ikona (të gjitha opsionale).'),
         @('Gati për instalim', 'Kontrolloni zgjedhjet. Shtypni "Instalo" për të filluar.'),
         @('Instalimi në vazhdim', 'Ju lutemi prisni deri sa të përfundojë; mos e mbyllni dritaren.'),
         @('', '')
     )
     $title.Text = $heads[$i][0]; $subtitle.Text = $heads[$i][1]
+    $script:CurStep = $i
     for ($k = 0; $k -lt $stepLabels.Count; $k++) {
-        if ($k -lt $i) { $stepLabels[$k].Text = '✓  ' + $stepNames[$k]; $stepLabels[$k].ForeColor = Rgb '#34D399'; $stepLabels[$k].Font = $fN }
-        elseif ($k -eq $i) { $stepLabels[$k].Text = '●  ' + $stepNames[$k]; $stepLabels[$k].ForeColor = $cWhite; $stepLabels[$k].Font = $fB }
-        else { $stepLabels[$k].Text = '    ' + $stepNames[$k]; $stepLabels[$k].ForeColor = Rgb '#64748B'; $stepLabels[$k].Font = $fN }
+        if ($k -lt $i) { $stepLabels[$k].ForeColor = Rgb '#A7B4CA'; $stepLabels[$k].Font = $fN }
+        elseif ($k -eq $i) { $stepLabels[$k].ForeColor = $cWhite; $stepLabels[$k].Font = $fB }
+        else { $stepLabels[$k].ForeColor = Rgb '#7C8BA5'; $stepLabels[$k].Font = $fN }
     }
+    $side.Invalidate()
+    $stepCount.Text = if ($i -le 4) { 'HAPI ' + ($i + 1) + ' NGA 5' } else { '' }
     $btnBack.Visible = ($i -ge 1 -and $i -le 4)
     $btnCancel.Visible = ($i -le 4)
     $btnNext.Text = switch ($i) { 4 { 'Instalo' } 5 { 'Instalimi...' } 6 { 'Mbyll' } default { 'Vazhdo' } }
@@ -571,6 +627,7 @@ function Test-Page([int]$i) {
     }
     if ($i -eq 2) {
         $S.Later = [bool]$chkLater.Checked
+        if ($rbImport.Checked -and -not $S.SqlFile) { $lblImportErr.Text = 'Zgjidhni skedarin .sql ose një mënyrë tjetër.'; return $false }
         if ($S.Later) { return $true }
         $err = Test-Owner
         $lblOwnerErr.Text = $err
@@ -721,7 +778,8 @@ if ($Preview) {
         $bmp.Save((Join-Path $Preview ($name + '.png')), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     }
     $S.Folder = 'C:\HRSystem'; $S.User = 'pronari'; $S.Owner = 'Emri Mbiemri'; $S.Brand = 'Biznesi Im'; $S.LogoName = 'logo.png'; $S.IconName = 'ikona.png'; $txtUser.Text = 'pronari'; $txtOwner.Text = 'Emri Mbiemri'; $txtBrand.Text = 'Biznesi Im'; $lblLogo.Text = 'logo.png'; $lblIcon.Text = 'ikona.png'
-    foreach ($i in 0..4) { Show-Page $i; if ($i -eq 1) { $S.PathEdited = $true; $txtFolder.Text = 'D:\HRSystem' }; if ($i -eq 4) { Update-Summary }; Save-Shot ('page' + $i) }
+    foreach ($i in 0..4) { Show-Page $i; if ($i -eq 1) { $S.PathEdited = $true; $txtFolder.Text = 'C:\HRSystem' }; if ($i -eq 4) { Update-Summary }; Save-Shot ('page' + $i) }
+    Show-Page 2; $rbImport.Checked = $true; Save-Shot 'page2_import'; $rbLater.Checked = $true; Save-Shot 'page2_later'; $rbNow.Checked = $true
     Show-Page 5; $txtLog.Visible = $true
     foreach ($chunk in @('=== Node.js ===', 'Node.js v22 - OK', '=== MySQL binaries ===', '=== Database + schema ===', '=== Paketat + build (disa minuta) ===')) { Add-LogText $chunk }
     $script:BuildStarted = (Get-Date).AddSeconds(-70); Update-Progress; Save-Shot 'page5'
