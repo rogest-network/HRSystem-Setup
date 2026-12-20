@@ -520,10 +520,12 @@ try {
     }
 
     Banner 'Health check'
-    $healthy = Wait-Health 3000 60
+    # Up to 3 minutes: the first start on a slow PC can take longer than one (2026-12-21: a new install failed at 60 s and was healthy soon after).
+    $healthy = Wait-Health 3000 180
     if (!$healthy) {
-        $serverDetail = if (Test-Path $serverLog) { (Get-Content $serverLog -Tail 40 -ErrorAction SilentlyContinue) -join ' | ' } else { 'HRSystem-Server.log nuk u krijua.' }
-        throw "HRSystem server nuk u be healthy ne portin 3000. Detaje: $serverDetail"
+        $answer = try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3000/api/health' -TimeoutSec 5).Content } catch { $_.Exception.Message }
+        $serverDetail = if (Test-Path $serverLog) { (Get-Content $serverLog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ' } else { 'HRSystem-Server.log nuk u krijua.' }
+        throw "HRSystem server nuk u be healthy ne portin 3000. Pergjigja: $answer. Server: $serverDetail"
     }
 
     # Only after the server has proven healthy, create the startup task.

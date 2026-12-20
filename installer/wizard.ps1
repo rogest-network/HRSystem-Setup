@@ -831,8 +831,12 @@ function Complete-Install {
         $pw = Read-PasswordDialog 'Ky kompjuter ka tashmë një MySQL me fjalëkalim. Shkruaje fjalëkalimin e "root" për ta vazhduar instalimin:'
         if ($pw) { $S.MysqlPw = $pw; $S.Busy = $false; Show-Page 5; Start-Install; return }
     }
-    $errLines = @(($text -split "`r?`n") | Where-Object { $_ -match 'GABIM|ERROR|Error|deshtoi|nuk u|mungon' } | Select-Object -Last 6)
-    if (-not $errLines.Count) { $errLines = @(($text -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 6) }
+    # Colour codes of the build output (ESC[..m) are removed; a "GABIM:" line is the reason, other lines only when there is none
+    # (2026-12-21: a build line "showError-....js" was shown as the reason, full of colour codes).
+    $plain = @(($text -split "`r?`n") | ForEach-Object { ($_ -replace '\x1B\[[0-9;]*[A-Za-z]', '').TrimEnd() })
+    $errLines = @($plain | Where-Object { $_ -match '^\s*GABIM' } | Select-Object -Last 3)
+    if (-not $errLines.Count) { $errLines = @($plain | Where-Object { $_ -match '\bGABIM\b|\bERROR\b|\bError:|deshtoi|nuk u |mungon' } | Select-Object -Last 4) }
+    if (-not $errLines.Count) { $errLines = @($plain | Where-Object { $_.Trim() } | Select-Object -Last 4) }
     Show-Result $false (('Arsyeja:' + "`r`n" + ($errLines -join "`r`n")) + "`r`n`r`n" + 'Log-u i plotë: ' + $log)
 }
 $timer.Add_Tick({
