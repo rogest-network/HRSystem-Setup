@@ -114,14 +114,15 @@ from this installation's `tools\` folder (never another PHP on the PC) so the fo
 
 ## Uninstall
 `Uninstall.bat` opens a window like the setup (`uninstall-wizard.ps1`; `Uninstall.bat /console` runs the console version). Pages: welcome,
-**Keep: Database [Po] [Jo]** (default Po), summary (red "Çinstalo"), progress, done.
+**Çka mban**: Keep: Database [Po] [Jo] (default Po), Keep: Cloudflared [Po] [Jo] and Keep: Node.js + MySQL [Po] [Jo]
+(both default Jo), summary (red "Çinstalo"), progress, done.
 - **Po:** BEFORE anything is deleted, two files go to the Desktop: `HRSystem-databaza-<date>.sql` (export) and `HRSystem-celesat.txt` (copy of
   `HRSystem-Keys.txt`). If the export cannot be made nothing is deleted.
 - **Jo:** nothing is saved.
 - Then everything is removed: application and files, dashboard, tasks, launcher, node / cloudflared / php processes of the folder, database service
-  and files (backups included), Cloudflare tunnel service, shortcuts, setup logs. Node.js and MySQL Server stay installed (other programs may use
-  them). The uninstall stops the running application and the dashboard by itself.
-- `uninstall.ps1` is the engine (`HRSYSTEM_AUTO=1`, `HRSYSTEM_KEEP_DB=1|0`, `HRSYSTEM_ROOT`, `HRSYSTEM_DATA`); `HRSYSTEM_SANDBOX=1` is for tests only
+  and files (backups included), Cloudflare tunnel service, shortcuts, setup logs. cloudflared, Node.js and MySQL Server are uninstalled (silent MSI)
+  unless kept; MySQL Server stays anyway when another MySQL service uses it. The application folder goes about 30 s after the window ends. The uninstall stops the running application and the dashboard by itself.
+- `uninstall.ps1` is the engine (`HRSYSTEM_AUTO=1`, `HRSYSTEM_KEEP_DB=1|0`, `HRSYSTEM_KEEP_CLOUDFLARED=1|0`, `HRSYSTEM_KEEP_PROGRAMS=1|0` (no variable = programs kept), `HRSYSTEM_ROOT`, `HRSYSTEM_DATA`); `HRSYSTEM_SANDBOX=1` is for tests only
   (other task / service names, no shortcuts / tunnel, no admin needed). `uninstall-wizard.ps1 -Preview <folder>` draws every page into PNG files.
 
 After that a new install is clean, and the export can be imported (Dashboard: *Importo databazen*, or `sql-import.bat`).

@@ -5,6 +5,10 @@
 #   Keep the database = NO: nothing is saved.
 # Then EVERYTHING is removed: the application and all its files, the dashboard, the tasks, the database service and its files (backups included), the
 # tunnels, the shortcuts and the logs. If the export cannot be made (and "keep" is YES) nothing is deleted.
+# Two more choices (owner, 2026-12-21: "nothing may stay unless the user keeps it"):
+#   The Cloudflare Tunnel service of this installation is always removed; HRSYSTEM_KEEP_CLOUDFLARED=1 keeps the cloudflared program, 0 uninstalls it.
+#   HRSYSTEM_KEEP_PROGRAMS=1 keeps Node.js and MySQL Server; 0 uninstalls both (MySQL Server only when no other MySQL service is left).
+#   Without the window (no variable) the programs stay, as before.
 # Output: "=== step ===" lines (the window turns them into a progress bar) and, last, "=== READY ===" or "GABIM: ...".
 $ErrorActionPreference = 'Stop'
 
@@ -108,6 +112,9 @@ try {
         $keepDb = ($k -match '^po$')
     }
 
+    $keepCloudflared = ($env:HRSYSTEM_KEEP_CLOUDFLARED -ne '0')
+    $keepPrograms = ($env:HRSYSTEM_KEEP_PROGRAMS -ne '0')
+
     # 1. The export and the keys first, while everything is still there. If they fail nothing is removed.
     $backup = $null; $keys = $null
     if ($keepDb) {
@@ -189,6 +196,28 @@ try {
         } else { Write-Host 'cloudflared.exe nuk u gjet; ekzekuto "cloudflared service uninstall".' -ForegroundColor Yellow }
     }
 
+    # 4b. The programs the setup installed, unless the user keeps them: cloudflared (with the tunnel), Node.js and MySQL Server (MSI, silent).
+    if (-not $sandbox) {
+        $products = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -and $_.PSChildName -match '^\{[0-9A-Fa-f-]+\}$' })
+        $remove = @()
+        if (-not $keepCloudflared) { $remove += @($products | Where-Object { $_.DisplayName -eq 'cloudflared' }) }
+        if (-not $keepPrograms) {
+            Step 'Programet (Node.js, MySQL Server)'
+            $remove += @($products | Where-Object { $_.DisplayName -eq 'Node.js' })
+            # MySQL Server stays when another MySQL service still uses it (a database of another program).
+            $otherMysql = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'mysqld' -and $_.Name -ne 'HRSystemMySQL' })
+            if ($otherMysql.Count) { Write-Host "MySQL Server u la: e perdor edhe sherbimi $($otherMysql[0].Name)." -ForegroundColor Yellow }
+            else { $remove += @($products | Where-Object { $_.DisplayName -match '^MySQL Server \d' }) }
+        }
+        foreach ($p in $remove) {
+            $proc = Start-Process msiexec.exe -ArgumentList @('/x', $p.PSChildName, '/qn', '/norestart') -Wait -PassThru -WindowStyle Hidden
+            if ($proc.ExitCode -in 0, 1605, 3010) { Write-Host "$($p.DisplayName) u cinstalua." -ForegroundColor Green }
+            else { Write-Host "$($p.DisplayName) nuk u cinstalua (kodi $($proc.ExitCode)); hiqe nga Settings > Apps." -ForegroundColor Yellow }
+        }
+        if ($keepPrograms) { Write-Host 'Node.js dhe MySQL Server u mbajten (sipas zgjedhjes).' -ForegroundColor Green }
+    }
+
     # 5. Leftovers outside the folders: logs and temporary files of the setup.
     Step 'Skedaret e mbetur'
     foreach ($f in @('hrsystem-setup.log', 'hrsystem-uninstall.ps1', 'hrsystem-uninstall.log', 'hrsystem-empty')) {
@@ -238,7 +267,8 @@ Remove-Item -LiteralPath (Join-Path '$env:LOCALAPPDATA' 'HRSystem-Setup') -Recur
     if ($backup) { Write-Host "Eksporti i databazes: $backup (importoje me dashboard-in ose sql-import.bat pas instalimit te ri)." -ForegroundColor Green }
     if ($keys) { Write-Host "Celesat (databaza, APP_SECRET, tokenat): $keys" -ForegroundColor Green }
     if (-not $keepDb) { Write-Host 'Databaza NUK u ruajt: nuk mbeti asgje ne kete kompjuter.' -ForegroundColor Yellow }
-    Write-Host 'Node.js dhe MySQL Server nuk u cinstaluan (mund t i perdorin programe tjera): instalimi i ri eshte i pastert dhe i shpejte.' -ForegroundColor DarkGray
+    if ($keepPrograms) { Write-Host 'Node.js dhe MySQL Server u mbajten.' -ForegroundColor DarkGray }
+    if ($keepCloudflared) { Write-Host 'Programi cloudflared u mbajt.' -ForegroundColor DarkGray }
     Step 'READY'
     exit 0
 }

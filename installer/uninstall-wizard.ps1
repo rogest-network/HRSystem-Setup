@@ -73,7 +73,7 @@ try { $logoPic.Image = [System.Drawing.Image]::FromStream((New-Object System.IO.
 $side.Controls.Add($logoPic)
 $null = Add-Label $side 'Çinstalimi' 26 116 190 20 $fS (Rgb '#94A3B8')
 
-$stepNames = @('Mirëseardhe', 'Databaza', 'Përmbledhja', 'Çinstalimi', 'Gati')
+$stepNames = @('Mirëseardhe', 'Çka mban', 'Përmbledhja', 'Çinstalimi', 'Gati')
 $stepLabels = @()
 for ($i = 0; $i -lt $stepNames.Count; $i++) {
     $stepLabels += (Add-Label $side ('   ' + $stepNames[$i]) 24 (150 + $i * 36) 200 26 $fN (Rgb '#64748B'))
@@ -98,24 +98,43 @@ function New-Page {
 $pages = 0..4 | ForEach-Object { New-Page }
 
 # ---- state shared by the pages
-$S = @{ Keep = $true; Page = 0; Busy = $false; Ok = $false }
+$S = @{ Keep = $true; KeepTunnel = $false; KeepPrograms = $false; Page = 0; Busy = $false; Ok = $false }
 
 # ------------------------------------------------------------------ page 0: welcome
 $null = Add-Label $pages[0] 'Ky program do ta heqë HRSystem nga ky kompjuter.' 0 0 490 28
-$what0 = @('Aplikacioni dhe të gjitha skedarët e tij', 'Dashboard-i, detyrat e nisjes dhe tunelet', 'Databaza me gjithë të dhënat dhe backup-et e saj', 'Log-et dhe çdo gjë tjetër e instalimit')
+$what0 = @('Aplikacioni dhe të gjitha skedarët e tij', 'Dashboard-i, detyrat e nisjes dhe tuneli Cloudflare', 'Databaza me gjithë të dhënat dhe backup-et e saj', 'Node.js, MySQL Server, cloudflared dhe çdo gjë tjetër')
 for ($i = 0; $i -lt $what0.Count; $i++) {
     $null = Add-Label $pages[0] '✕' 0 (48 + $i * 30) 22 24 $fB $cBad
     $null = Add-Label $pages[0] $what0[$i] 26 (48 + $i * 30) 460 24
 }
-$null = Add-Label $pages[0] 'Hapi tjetër: zgjidh a e mban një kopje të databazës.' 0 188 490 24 $fN $cMuted
+$null = Add-Label $pages[0] 'Hapi tjetër: zgjidh çka mban (databazën, cloudflared, Node.js + MySQL).' 0 188 490 24 $fN $cMuted
 $null = Add-Label $pages[0] ($(if ($root) { 'Instalimi: ' + $root + $(if ($appVersion) { '   ·   versioni ' + $appVersion } else { '' }) } else { 'Nuk u gjet asnjë instalim në këtë kompjuter.' })) 0 238 490 24 $fS $cMuted
-$null = Add-Label $pages[0] 'Node.js dhe MySQL Server mbeten (mund t''i përdorin programe të tjera).' 0 262 490 24 $fS $cMuted
 
 # ------------------------------------------------------------------ page 1: keep the database?  Keep: Database [Po] [Jo]
-$null = Add-Label $pages[1] 'Keep: Database' 0 4 220 32 $fBig
-$btnYes = Add-Button $pages[1] 'Po' 230 0 100 40
-$btnNo = Add-Button $pages[1] 'Jo' 336 0 100 40
-$lblKeep = Add-Label $pages[1] '' 0 64 490 220 $fN $cText
+# Three choices (owner, 2026-12-21): only what the user keeps stays; everything else is removed.
+$null = Add-Label $pages[1] 'Keep: Database' 0 6 230 30 $fBig
+$btnYes = Add-Button $pages[1] 'Po' 280 0 100 38
+$btnNo = Add-Button $pages[1] 'Jo' 386 0 100 38
+$lblKeep = Add-Label $pages[1] '' 0 44 490 96 $fS $cText
+$null = Add-Label $pages[1] 'Keep: Cloudflared' 0 154 270 30 $fBig
+$btnTunYes = Add-Button $pages[1] 'Po' 280 148 100 38
+$btnTunNo = Add-Button $pages[1] 'Jo' 386 148 100 38
+$null = Add-Label $pages[1] 'Programi i Cloudflare (cloudflared). Tuneli i HRSystem hiqet gjithsesi. Jo: çinstalohet.' 0 190 490 22 $fS $cMuted
+$null = Add-Label $pages[1] 'Keep: Node.js + MySQL' 0 226 270 30 $fBig
+$btnPrgYes = Add-Button $pages[1] 'Po' 280 220 100 38
+$btnPrgNo = Add-Button $pages[1] 'Jo' 386 220 100 38
+$null = Add-Label $pages[1] 'Po: programet mbeten. Jo: çinstalohen (MySQL mbetet vetëm nëse e përdor një program tjetër).' 0 262 490 40 $fS $cMuted
+function Set-Pair($yes, $no, [bool]$on) {
+    foreach ($pair in @(@($yes, $on, $cOk), @($no, (-not $on), $cAccent))) {
+        $b = $pair[0]
+        if ($pair[1]) { $b.BackColor = $pair[2]; $b.ForeColor = $cWhite; $b.FlatAppearance.BorderSize = 0 }
+        else { $b.BackColor = $cWhite; $b.ForeColor = $cText; $b.FlatAppearance.BorderSize = 1; $b.FlatAppearance.BorderColor = $cLine }
+    }
+}
+function Set-KeepTunnel([bool]$on) { $S.KeepTunnel = $on; Set-Pair $btnTunYes $btnTunNo $on }
+function Set-KeepPrograms([bool]$on) { $S.KeepPrograms = $on; Set-Pair $btnPrgYes $btnPrgNo $on }
+$btnTunYes.Add_Click({ Set-KeepTunnel $true }); $btnTunNo.Add_Click({ Set-KeepTunnel $false })
+$btnPrgYes.Add_Click({ Set-KeepPrograms $true }); $btnPrgNo.Add_Click({ Set-KeepPrograms $false })
 function Set-Keep([bool]$keep) {
     $S.Keep = $keep
     foreach ($pair in @(@($btnYes, $keep, $cOk), @($btnNo, (-not $keep), $cBad))) {
@@ -125,13 +144,13 @@ function Set-Keep([bool]$keep) {
     }
     if ($keep) {
         $lblKeep.ForeColor = $cText
-        $lblKeep.Text = "Po: para se të fshihet gjithçka, në Desktop ruhen dy skedarë:`r`n`r`n" +
+        $lblKeep.Text = "Po: në Desktop ruhen vetëm dy skedarë:`r`n" +
             "   •  HRSystem-databaza-<data>.sql   (eksporti i databazës)`r`n" +
-            "   •  HRSystem-celesat.txt   (përdoruesi dhe fjalëkalimi i databazës, APP_SECRET, tokenat)`r`n`r`n" +
-            "Kaq mbetet; çdo gjë tjetër fshihet plotësisht. Me ta mund të instalosh sërish dhe të importosh të dhënat."
+            "   •  HRSystem-celesat.txt   (fjalëkalimet e databazës, APP_SECRET, tokenat)`r`n" +
+            "Me ta mund të instalosh sërish dhe të importosh të dhënat."
     } else {
         $lblKeep.ForeColor = $cBad
-        $lblKeep.Text = "Jo: NUK ruhet asgjë.`r`n`r`nDatabaza me të gjitha të dhënat fshihet përgjithmonë dhe nuk mbetet asnjë skedar në këtë kompjuter. Kjo nuk kthehet më."
+        $lblKeep.Text = "Jo: NUK ruhet asgjë.`r`nDatabaza me të gjitha të dhënat fshihet përgjithmonë dhe nuk mbetet asnjë skedar në këtë kompjuter. Kjo nuk kthehet më."
     }
 }
 $btnYes.Add_Click({ Set-Keep $true })
@@ -139,12 +158,12 @@ $btnNo.Add_Click({ Set-Keep $false })
 
 # ------------------------------------------------------------------ page 2: summary
 $summaryRows = @()
-for ($i = 0; $i -lt 3; $i++) {
+for ($i = 0; $i -lt 5; $i++) {
     $a = Add-Label $pages[2] '' 0 (4 + $i * 34) 150 24 $fB
     $b = Add-Label $pages[2] '' 160 (4 + $i * 34) 330 24 $fN $cMuted
     $summaryRows += , @($a, $b)
 }
-$lblSummary = Add-Label $pages[2] '' 0 120 490 160 $fN $cMuted
+$lblSummary = Add-Label $pages[2] '' 0 186 490 110 $fS $cMuted
 
 # ------------------------------------------------------------------ page 3: uninstalling
 $lblStep = Add-Label $pages[3] 'Po përgatitet...' 0 4 490 26 $fB
@@ -172,7 +191,7 @@ $btnDesk.Visible = $false; $btnLog.Visible = $false
 # ------------------------------------------------------------------ progress from the script's output ("=== step ===" lines)
 $stages = @(
     @('Eksporti i databazes', 10, 'Eksporti i databazës'), @('Aplikacioni dhe dashboard-i', 35, 'Aplikacioni dhe dashboard-i'),
-    @('Databaza dhe skedaret e saj', 60, 'Databaza dhe skedarët e saj'), @('Tuneli Cloudflare', 78, 'Tuneli Cloudflare'),
+    @('Databaza dhe skedaret e saj', 60, 'Databaza dhe skedarët e saj'), @('Tuneli Cloudflare', 72, 'Tuneli Cloudflare'), @('Programet', 80, 'Node.js dhe MySQL Server'),
     @('Skedaret e mbetur', 88, 'Skedarët e mbetur'), @('Folderi i aplikacionit', 95, 'Folderi i aplikacionit'), @('READY', 100, 'Përfundim')
 )
 $script:Pct = 2; $script:Label = 'Po nis...'
@@ -196,7 +215,7 @@ function Show-Page([int]$i) {
     for ($k = 0; $k -lt $pages.Count; $k++) { $pages[$k].Visible = ($k -eq $i) }
     $heads = @(
         @('Mirë se erdhe', 'Çinstalimi i HRSystem në disa hapa të shkurtër.'),
-        @('Databaza', 'Zgjidh me një klik: e mban databazën apo jo.'),
+        @('Çka mban', 'Zgjidh çka mbetet në kompjuter; gjithçka tjetër fshihet.'),
         @('Gati për çinstalim', 'Kontrollo zgjedhjen. Shtyp "Çinstalo" për të filluar.'),
         @('Po çinstalohet', 'Prit sa të mbarojë; mos e mbyll dritaren.'),
         @('', '')
@@ -215,15 +234,17 @@ function Show-Page([int]$i) {
         $btnNext.BackColor = $cBad
         Update-Summary
     } else { $btnNext.BackColor = $cAccent }
-    if ($i -eq 1) { Set-Keep $S.Keep }
+    if ($i -eq 1) { Set-Keep $S.Keep; Set-KeepTunnel $S.KeepTunnel; Set-KeepPrograms $S.KeepPrograms }
 }
 function Update-Summary {
     $rows = @(
         @('Instalimi', $root),
         @('Të dhënat', $dataRoot),
-        @('Databaza', $(if ($S.Keep) { 'ruhet në Desktop (eksport + çelësat)' } else { 'fshihet, nuk ruhet asgjë' }))
+        @('Databaza', $(if ($S.Keep) { 'ruhet në Desktop (eksport + çelësat)' } else { 'fshihet, nuk ruhet asgjë' })),
+        @('Cloudflared', $(if ($S.KeepTunnel) { 'mbahet (tuneli hiqet)' } else { 'çinstalohet (bashkë me tunelin)' })),
+        @('Node.js + MySQL', $(if ($S.KeepPrograms) { 'mbahen' } else { 'çinstalohen' }))
     )
-    for ($i = 0; $i -lt 3; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
+    for ($i = 0; $i -lt 5; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
     $summaryRows[2][1].ForeColor = $(if ($S.Keep) { $cOk } else { $cBad })
     $lblSummary.ForeColor = $(if ($S.Keep) { $cMuted } else { $cBad })
     $lblSummary.Text = $(if ($S.Keep) { "Do të fshihet gjithçka tjetër: aplikacioni, dashboard-i, detyrat, tunelet, databaza, backup-et dhe log-et.`r`n`r`nNë Desktop mbeten vetëm eksporti i databazës dhe teksti me çelësat." } else { "Do të fshihet gjithçka, pa kopje.`r`n`r`nPas kësaj nuk mbetet asgjë e HRSystem në këtë kompjuter." })
@@ -287,7 +308,7 @@ function Start-Uninstall {
     $psi.FileName = $env:ComSpec
     $psi.Arguments = '/d /s /c ""' + $powerShellExe + '" -NoProfile -ExecutionPolicy Bypass -File "' + $engineScript + '" > "' + $log + '" 2>&1"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $root; HRSYSTEM_DATA = $dataRoot; HRSYSTEM_KEEP_DB = $(if ($S.Keep) { '1' } else { '0' }) }
+    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $root; HRSYSTEM_DATA = $dataRoot; HRSYSTEM_KEEP_DB = $(if ($S.Keep) { '1' } else { '0' }); HRSYSTEM_KEEP_CLOUDFLARED = $(if ($S.KeepTunnel) { '1' } else { '0' }); HRSYSTEM_KEEP_PROGRAMS = $(if ($S.KeepPrograms) { '1' } else { '0' }) }
     foreach ($k in $vars.Keys) { if ($vars[$k]) { $psi.EnvironmentVariables[$k] = [string]$vars[$k] } }
     $script:Proc = [System.Diagnostics.Process]::Start($psi)
     $timer.Start()
