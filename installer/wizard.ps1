@@ -32,23 +32,64 @@ function Add-Label($parent, [string]$text, [int]$x, [int]$y, [int]$w, [int]$h, $
     $l.Font = $font; $l.ForeColor = $color; $l.BackColor = [System.Drawing.Color]::Transparent
     $parent.Controls.Add($l); return $l
 }
+# A rounded rectangle (redesign 2026-12-20: buttons, fields and cards have soft corners).
+function New-RoundPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = $r * 2
+    $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc(($x + $w - $d), $y, $d, $d, 270, 90)
+    $p.AddArc(($x + $w - $d), ($y + $h - $d), $d, $d, 0, 90); $p.AddArc($x, ($y + $h - $d), $d, $d, 90, 90); $p.CloseFigure(); return $p
+}
 function Add-Button($parent, [string]$text, [int]$x, [int]$y, [int]$w, [int]$h, [bool]$primary = $false) {
     $b = New-Object System.Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object System.Drawing.Point($x, $y); $b.Size = New-Object System.Drawing.Size($w, $h)
-    $b.FlatStyle = 'Flat'; $b.Font = $fB; $b.Cursor = 'Hand'; $b.UseVisualStyleBackColor = $false
+    $b.FlatStyle = 'Flat'; $b.Font = $fB; $b.Cursor = 'Hand'; $b.UseVisualStyleBackColor = $false; $b.FlatAppearance.BorderSize = 0
+    $b.Region = New-Object System.Drawing.Region (New-RoundPath 0 0 $w $h 8)
     if ($primary) {
-        $b.BackColor = $cAccent; $b.ForeColor = $cWhite; $b.FlatAppearance.BorderSize = 0
+        $b.BackColor = $cAccent; $b.ForeColor = $cWhite; $b.FlatAppearance.MouseOverBackColor = Rgb '#2A3D63'; $b.FlatAppearance.MouseDownBackColor = Rgb '#132038'
         # Windows draws the text of a disabled button grey, unreadable on navy: a disabled primary button turns pale instead
         $b.Add_EnabledChanged({ $this.BackColor = if ($this.Enabled) { $cAccent } else { Rgb '#C9D1DF' } })
+    } else {
+        $b.BackColor = $cWhite; $b.ForeColor = $cText; $b.FlatAppearance.MouseOverBackColor = $cSoft; $b.FlatAppearance.MouseDownBackColor = $cLine
+        $b.Add_Paint({ param($sender, $e) $e.Graphics.SmoothingMode = 'AntiAlias'; $e.Graphics.DrawPath((New-Object System.Drawing.Pen ((Rgb '#CBD5E1'), 1)), (New-RoundPath 0.5 0.5 ($sender.Width - 1.5) ($sender.Height - 1.5) 7.5)) })
     }
-    else { $b.BackColor = $cWhite; $b.ForeColor = $cText; $b.FlatAppearance.BorderColor = $cLine }
     $parent.Controls.Add($b); return $b
 }
+# A field: a borderless TextBox inside a rounded frame that turns navy while the field has the focus.
 function Add-Input($parent, [int]$x, [int]$y, [int]$w, [bool]$secret = $false) {
+    $box = New-Object System.Windows.Forms.Panel
+    $box.Location = New-Object System.Drawing.Point($x, $y); $box.Size = New-Object System.Drawing.Size($w, 36); $box.BackColor = $cWhite; $box.Cursor = 'IBeam'
     $t = New-Object System.Windows.Forms.TextBox
-    $t.Location = New-Object System.Drawing.Point($x, $y); $t.Size = New-Object System.Drawing.Size($w, 28); $t.Font = $fN; $t.BorderStyle = 'FixedSingle'
+    $t.Location = New-Object System.Drawing.Point(12, 8); $t.Size = New-Object System.Drawing.Size(($w - 24), 22); $t.Font = $fN; $t.BorderStyle = 'None'; $t.BackColor = $cWhite
     if ($secret) { $t.UseSystemPasswordChar = $true }
-    $parent.Controls.Add($t); return $t
+    $box.Controls.Add($t); $box.Tag = $t
+    $box.Add_Paint({
+        param($sender, $e)
+        $e.Graphics.SmoothingMode = 'AntiAlias'
+        $tb = $sender.Tag; $focus = $tb.Focused
+        $pen = if ($focus) { New-Object System.Drawing.Pen ($cAccent, 2) } else { New-Object System.Drawing.Pen ((Rgb '#CBD5E1'), 1) }
+        $e.Graphics.DrawPath($pen, (New-RoundPath 1 1 ($sender.Width - 2.5) ($sender.Height - 2.5) 7))
+    })
+    $box.Add_Click({ $this.Tag.Focus() })
+    $t.Add_GotFocus({ $this.Parent.Invalidate() }); $t.Add_LostFocus({ $this.Parent.Invalidate() })
+    $t.Add_EnabledChanged({ $c = if ($this.Enabled) { $cWhite } else { $cSoft }; $this.BackColor = $c; $this.Parent.BackColor = $c })
+    $parent.Controls.Add($box); return $t
+}
+# A list with tall rows: the name on the left, a small grey note on the right (the version, the free space), the chosen row in pale navy.
+function Set-NiceCombo($cmb) {
+    $cmb.DrawMode = 'OwnerDrawFixed'; $cmb.ItemHeight = 30; $cmb.FlatStyle = 'Flat'; $cmb.IntegralHeight = $false; $cmb.MaxDropDownItems = 8
+    $cmb.Add_DrawItem({
+        param($sender, $e)
+        if ($e.Index -lt 0) { return }
+        $g = $e.Graphics; $g.TextRenderingHint = 'ClearTypeGridFit'
+        $item = $sender.Items[$e.Index]; $txt = [string]$item.Text
+        $parts = $txt -split '\s+·\s+'
+        $main = $parts[0]; $note = if ($parts.Count -gt 1) { ($parts[1..($parts.Count - 1)] -join '  ·  ') } else { '' }
+        $sel = ($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -and -not ($e.State -band [System.Windows.Forms.DrawItemState]::ComboBoxEdit)
+        $g.FillRectangle((New-Object System.Drawing.SolidBrush ($(if ($sel) { $cAccentSoft } else { $cWhite }))), $e.Bounds)
+        $sf = New-Object System.Drawing.StringFormat; $sf.LineAlignment = 'Center'; $sf.Trimming = 'EllipsisCharacter'
+        $r = New-Object System.Drawing.RectangleF(($e.Bounds.X + 10), $e.Bounds.Y, ($e.Bounds.Width - 20), $e.Bounds.Height)
+        $g.DrawString($main, $fB, (New-Object System.Drawing.SolidBrush $cText), $r, $sf)
+        if ($note) { $sf2 = New-Object System.Drawing.StringFormat; $sf2.LineAlignment = 'Center'; $sf2.Alignment = 'Far'; $g.DrawString($note, $fS, (New-Object System.Drawing.SolidBrush $cMuted), $r, $sf2) }
+    })
 }
 
 # ------------------------------------------------------------------ the window
@@ -70,8 +111,11 @@ $side.Controls.Add($logoPic)
 $null = Add-Label $side 'Instalimi' 26 116 190 20 $fS (Rgb '#94A3B8')
 
 $stepNames = @('Mirë se vini', 'Vendi i instalimit', 'Përdoruesi', 'Biznesi', 'Përmbledhja', 'Instalimi', 'Përfundimi')
-# Steps as numbered circles (redesign 2026-12-20): done = green with a tick, current = white with the number, next = a thin ring.
-$script:CurStep = 0
+# Steps as numbered circles (redesign 2026-12-20): done = green with a tick, current = white with the number and a soft halo,
+# next = a thin ring; a green line runs down the road and moves to the new step with an ease-out animation.
+$script:CurStep = 0; $script:FillY = 162; $script:FillTarget = 162; $script:Pulse = 0
+# Motion only when Windows has its interface animations on (the setting "Animation effects"); otherwise every change is instant.
+$script:Motion = [System.Windows.Forms.SystemInformation]::UIEffectsEnabled
 $stepLabels = @()
 for ($i = 0; $i -lt $stepNames.Count; $i++) {
     $stepLabels += (Add-Label $side $stepNames[$i] 62 (152 + $i * 40) 170 24 $fN (Rgb '#7C8BA5'))
@@ -82,20 +126,26 @@ $side.Add_Paint({
     $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'ClearTypeGridFit'
     $fNum = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
     $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+    # the road: a dim line through every step, green up to where the animation has reached
+    $last = 162 + ($stepNames.Count - 1) * 40
+    $g.DrawLine((New-Object System.Drawing.Pen ((Rgb '#24324D'), 2)), 40, 162, 40, $last)
+    if ($script:FillY -gt 162) { $g.DrawLine((New-Object System.Drawing.Pen ((Rgb '#10B981'), 2)), 40, 162, 40, [float]$script:FillY) }
     for ($k = 0; $k -lt $stepNames.Count; $k++) {
         $r = New-Object System.Drawing.RectangleF(28, (150 + $k * 40), 24, 24)
+        $g.FillEllipse((New-Object System.Drawing.SolidBrush $cDark), $r)
         if ($k -lt $script:CurStep) {
             $g.FillEllipse((New-Object System.Drawing.SolidBrush (Rgb '#10B981')), $r)
             $pen = New-Object System.Drawing.Pen ($cWhite, 2); $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
             $g.DrawLines($pen, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(34.5, (162 + $k * 40))), (New-Object System.Drawing.PointF(38.5, (166 + $k * 40))), (New-Object System.Drawing.PointF(45.5, (158 + $k * 40)))))
         } elseif ($k -eq $script:CurStep) {
+            $halo = New-Object System.Drawing.RectangleF(22, (144 + $k * 40), 36, 36)
+            $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb([int](40 + 30 * $script:Pulse), 255, 255, 255))), $halo)
             $g.FillEllipse((New-Object System.Drawing.SolidBrush $cWhite), $r)
             $g.DrawString([string]($k + 1), $fNum, (New-Object System.Drawing.SolidBrush $cAccent), $r, $sf)
         } else {
             $g.DrawEllipse((New-Object System.Drawing.Pen ((Rgb '#3B4A66'), 1.5)), $r)
             $g.DrawString([string]($k + 1), $fNum, (New-Object System.Drawing.SolidBrush (Rgb '#7C8BA5')), $r, $sf)
         }
-        if ($k -lt $stepNames.Count - 1) { $g.DrawLine((New-Object System.Drawing.Pen (Rgb '#2A3A58'), 1.5), 40, (176 + $k * 40), 40, (188 + $k * 40)) }
     }
 })
 
@@ -135,7 +185,7 @@ $verText = if ($appVersion) { 'Versioni: ' + $appVersion } else { '' }
 $null = Add-Label $pages[0] 'Programi' 0 164 300 20 $fB
 $cmbRepo = New-Object System.Windows.Forms.ComboBox
 $cmbRepo.Location = New-Object System.Drawing.Point(0, 188); $cmbRepo.Size = New-Object System.Drawing.Size(490, 28); $cmbRepo.DropDownStyle = 'DropDownList'; $cmbRepo.Font = $fN
-$cmbRepo.DisplayMember = 'Text'
+$cmbRepo.DisplayMember = 'Text'; Set-NiceCombo $cmbRepo
 $pages[0].Controls.Add($cmbRepo)
 $lblRepo = Add-Label $pages[0] 'Po kërkohen programet...' 0 222 490 36 $fS $cMuted
 $null = Add-Label $pages[0] $verText 0 326 490 24 $fS $cMuted
@@ -200,11 +250,11 @@ $form.Add_Shown({ if (-not $Preview -and -not $SelfTest) { [void](Connect-Repos)
 $null = Add-Label $pages[1] 'Disku' 0 0 200 20 $fB
 $cmbDrive = New-Object System.Windows.Forms.ComboBox
 $cmbDrive.Location = New-Object System.Drawing.Point(0, 24); $cmbDrive.Size = New-Object System.Drawing.Size(490, 28); $cmbDrive.DropDownStyle = 'DropDownList'; $cmbDrive.Font = $fN
-$cmbDrive.DisplayMember = 'Text'
+$cmbDrive.DisplayMember = 'Text'; Set-NiceCombo $cmbDrive
 $pages[1].Controls.Add($cmbDrive)
 $null = Add-Label $pages[1] 'Dosja e instalimit (p.sh. D:\HRSystem)' 0 68 490 20 $fB
 $txtFolder = Add-Input $pages[1] 0 92 390
-$btnBrowse = Add-Button $pages[1] 'Zgjidh...' 398 91 92 30
+$btnBrowse = Add-Button $pages[1] 'Zgjidh...' 398 92 92 36
 $lblData = Add-Label $pages[1] '' 0 130 490 22 $fS $cMuted
 $lblSpace = Add-Label $pages[1] '' 0 154 490 22 $fS $cMuted
 $lblLoc = Add-Label $pages[1] '' 0 186 490 120 $fN $cBad
@@ -289,17 +339,32 @@ $btnBrowse.Add_Click({
 # (owner, 2026-10-22: the setup asks only what a person must decide: the first owner and the business; the database, the tokens and the rest are automatic)
 # Three clear ways (redesign 2026-12-20): create the owner now, bring everything from a database file, or create the owner later.
 $null = Add-Label $pages[2] 'Si krijohet pronari (përdoruesi i parë)?' 0 0 490 20 $fB
-function Add-Choice([string]$text, [int]$x, [int]$w) {
+# Each way is a card: a title and one line under it; the chosen card gets a navy frame and a pale navy fill.
+function Add-Choice([string]$head, [string]$line, [int]$x, [int]$w) {
     $r = New-Object System.Windows.Forms.RadioButton
-    $r.Text = $text; $r.Appearance = 'Button'; $r.TextAlign = 'MiddleCenter'; $r.FlatStyle = 'Flat'; $r.Font = $fB; $r.Cursor = 'Hand'
-    $r.Location = New-Object System.Drawing.Point($x, 26); $r.Size = New-Object System.Drawing.Size($w, 34)
-    $r.FlatAppearance.BorderColor = $cLine; $r.FlatAppearance.CheckedBackColor = $cAccentSoft; $r.BackColor = $cWhite; $r.ForeColor = $cText
+    $r.Appearance = 'Button'; $r.FlatStyle = 'Flat'; $r.Cursor = 'Hand'; $r.FlatAppearance.BorderSize = 0
+    $r.FlatAppearance.CheckedBackColor = $cAccentSoft; $r.FlatAppearance.MouseOverBackColor = $cSoft; $r.BackColor = $cWhite
+    $r.Location = New-Object System.Drawing.Point($x, 26); $r.Size = New-Object System.Drawing.Size($w, 58); $r.Text = ''
+    $r.Tag = @($head, $line)
+    $r.Region = New-Object System.Drawing.Region (New-RoundPath 0 0 $w 58 10)
+    $r.Add_Paint({
+        param($sender, $e)
+        $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'ClearTypeGridFit'
+        $pen = if ($sender.Checked) { New-Object System.Drawing.Pen ($cAccent, 2) } else { New-Object System.Drawing.Pen ((Rgb '#CBD5E1'), 1) }
+        $g.DrawPath($pen, (New-RoundPath 1 1 ($sender.Width - 2.5) ($sender.Height - 2.5) 9))
+        $dot = New-Object System.Drawing.RectangleF(12, 12, 14, 14)
+        $g.DrawEllipse((New-Object System.Drawing.Pen ($(if ($sender.Checked) { $cAccent } else { Rgb '#94A3B8' }), 1.5)), $dot)
+        if ($sender.Checked) { $g.FillEllipse((New-Object System.Drawing.SolidBrush $cAccent), 15.5, 15.5, 7, 7) }
+        $g.DrawString([string]$sender.Tag[0], $fB, (New-Object System.Drawing.SolidBrush $cText), 32, 9)
+        $g.DrawString([string]$sender.Tag[1], $fS, (New-Object System.Drawing.SolidBrush $cMuted), (New-Object System.Drawing.RectangleF(12, 32, ($sender.Width - 18), 22)))
+    })
+    $r.Add_CheckedChanged({ $this.Invalidate() })
     $pages[2].Controls.Add($r); return $r
 }
-$rbNow = Add-Choice 'Tani' 0 150
-$rbImport = Add-Choice 'Nga një databazë (.sql)' 158 180
-$rbLater = Add-Choice 'Më vonë' 346 144
-$pnlNow = New-Object System.Windows.Forms.Panel; $pnlNow.Location = New-Object System.Drawing.Point(0, 76); $pnlNow.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlNow)
+$rbNow = Add-Choice 'Tani' 'Krijoje pronarin këtu' 0 158
+$rbImport = Add-Choice 'Nga një backup' 'Merr një databazë .sql' 166 158
+$rbLater = Add-Choice 'Më vonë' 'Pas instalimit, te /setup' 332 158
+$pnlNow = New-Object System.Windows.Forms.Panel; $pnlNow.Location = New-Object System.Drawing.Point(0, 100); $pnlNow.Size = New-Object System.Drawing.Size(500, 266); $pages[2].Controls.Add($pnlNow)
 $null = Add-Label $pnlNow 'Përdoruesi' 0 0 230 20 $fB
 $txtUser = Add-Input $pnlNow 0 24 230; $txtUser.MaxLength = 60
 $null = Add-Label $pnlNow 'Emri i pronarit' 250 0 240 20 $fB
@@ -310,12 +375,12 @@ $null = Add-Label $pnlNow 'Përsërite fjalëkalimin' 250 70 240 20 $fB
 $txtPass2 = Add-Input $pnlNow 250 94 240 $true; $txtPass2.MaxLength = 256
 $null = Add-Label $pnlNow 'Përdoruesi: 3-60 shkronja, numra ose . _ -   ·   Fjalëkalimi: të paktën 4 shkronja (më mirë 8 ose më shumë).' 0 134 490 40 $fS $cMuted
 $lblOwnerErr = Add-Label $pnlNow '' 0 178 490 44 $fS $cBad
-$pnlImport = New-Object System.Windows.Forms.Panel; $pnlImport.Location = New-Object System.Drawing.Point(0, 76); $pnlImport.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlImport)
+$pnlImport = New-Object System.Windows.Forms.Panel; $pnlImport.Location = New-Object System.Drawing.Point(0, 100); $pnlImport.Size = New-Object System.Drawing.Size(500, 266); $pages[2].Controls.Add($pnlImport)
 $null = Add-Label $pnlImport 'Zgjidhni një backup (.sql) nga Dashboard-i ose phpMyAdmin. Pronari, biznesi dhe të gjitha të dhënat merren nga ai skedar.' 0 0 490 40 $fN $cMuted
 $btnImport = Add-Button $pnlImport 'Zgjidh skedarin...' 0 50 160 32
 $lblImport = Add-Label $pnlImport 'Asnjë skedar i zgjedhur.' 170 57 320 22 $fS $cMuted
 $lblImportErr = Add-Label $pnlImport '' 0 96 490 24 $fS $cBad
-$pnlLater = New-Object System.Windows.Forms.Panel; $pnlLater.Location = New-Object System.Drawing.Point(0, 76); $pnlLater.Size = New-Object System.Drawing.Size(500, 290); $pages[2].Controls.Add($pnlLater)
+$pnlLater = New-Object System.Windows.Forms.Panel; $pnlLater.Location = New-Object System.Drawing.Point(0, 100); $pnlLater.Size = New-Object System.Drawing.Size(500, 266); $pages[2].Controls.Add($pnlLater)
 $null = Add-Label $pnlLater 'Instalohet pa asnjë përdorues. Pronarin dhe biznesin i krijoni pas instalimit, te faqja /setup e aplikacionit ose nga Dashboard-i.' 0 0 490 44 $fN $cMuted
 # (kept for the rest of the window: "later" = no owner and no business now; an imported database brings its own)
 $chkLater = New-Object System.Windows.Forms.CheckBox; $chkLater.Visible = $false; $pages[2].Controls.Add($chkLater)
@@ -565,9 +630,36 @@ function Update-Progress {
 }
 
 # ------------------------------------------------------------------ navigation
+# Page change: the new page slides in from the side it comes from (from the right going on, from the left going back), title and
+# subtitle with it, 220 ms with a strong ease-out; the road's green line grows to the new step at the same time.
+$script:PrevPage = -1
+$anim = New-Object System.Windows.Forms.Timer; $anim.Interval = 15
+$script:AnimStart = $null; $script:AnimFrom = 0; $script:AnimFillFrom = 162
+$anim.Add_Tick({
+    $t = [math]::Min(1.0, ((Get-Date) - $script:AnimStart).TotalMilliseconds / 220.0)
+    $ease = 1 - [math]::Pow(1 - $t, 3)
+    $dx = [int]($script:AnimFrom * (1 - $ease))
+    $pages[$S.Page].Left = 270 + $dx; $title.Left = 270 + $dx; $subtitle.Left = 270 + $dx; $stepCount.Left = 270 + $dx
+    $script:FillY = $script:AnimFillFrom + ($script:FillTarget - $script:AnimFillFrom) * $ease
+    $side.Invalidate()
+    if ($t -ge 1) { $anim.Stop() }
+})
+# the halo around the current step breathes slowly (only with motion on)
+$haloTimer = New-Object System.Windows.Forms.Timer; $haloTimer.Interval = 60
+$haloTimer.Add_Tick({ $script:Pulse = (1 + [math]::Sin((Get-Date).TimeOfDay.TotalMilliseconds / 450.0)) / 2; $side.Invalidate((New-Object System.Drawing.Rectangle(18, (140 + $script:CurStep * 40), 44, 44))) })
 function Show-Page([int]$i) {
     $S.Page = $i
     for ($k = 0; $k -lt $pages.Count; $k++) { $pages[$k].Visible = ($k -eq $i) }
+    $script:FillTarget = 162 + $i * 40
+    if ($script:Motion -and -not $Preview -and $script:PrevPage -ge 0 -and $script:PrevPage -ne $i) {
+        $script:AnimFrom = if ($i -gt $script:PrevPage) { 48 } else { -48 }
+        $script:AnimFillFrom = $script:FillY; $script:AnimStart = Get-Date
+        $pages[$i].Left = 270 + $script:AnimFrom; $anim.Start()
+    } else {
+        $pages[$i].Left = 270; $title.Left = 270; $subtitle.Left = 270; $stepCount.Left = 270; $script:FillY = $script:FillTarget
+    }
+    if ($script:Motion -and -not $Preview) { $haloTimer.Start() }
+    $script:PrevPage = $i
     $heads = @(
         @('Mirë se vini', 'Instalimi i HRSystem në disa hapa të thjeshtë.'),
         @('Vendi i instalimit', 'Zgjidhni diskun dhe dosjen. Të dhënat ruhen në një dosje pranë saj.'),
