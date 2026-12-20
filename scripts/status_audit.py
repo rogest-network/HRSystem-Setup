@@ -98,11 +98,10 @@ def check_github(ver):
     tags = {r['tagName']: r for r in rel}
     latest = [r['tagName'] for r in rel if r['isLatest']]
     say('OK' if latest == ['v' + ver] else 'FAIL', f'Regina: Latest Release = {latest}, Source = v{ver}')
-    # Since 2026-11-18 (owner) every client repo keeps EVERY Release, never delete one. v1.0.1-v1.0.15 were
-    # deleted on 2026-11-07 under the old "last five" rule and exist on this PC only, so the check starts at 1.0.16.
-    keep = [d for d in sorted([d for d in os.listdir(VERSIONS) if re.fullmatch(r'V\d+\.\d+\.\d+', d)], key=vkey)
-            if vkey(d) >= vkey('V1.0.16')]
-    say('OK', f'Regina: {len(tags)} Release(s) on GitHub (the rule: keep every version)')
+    # Since 2026-12-20 (owner) the Regina repo keeps the 6 newest Releases; the older zips exist on this PC only.
+    KEEP_RELEASES = 6
+    keep = sorted([d for d in os.listdir(VERSIONS) if re.fullmatch(r'V\d+\.\d+\.\d+', d)], key=vkey)[-KEEP_RELEASES:]
+    say('OK', f'Regina: {len(tags)} Release(s) on GitHub (the rule: keep the {KEEP_RELEASES} newest)')
     for d in keep:
         v = d[1:]
         if 'v' + v not in tags:
