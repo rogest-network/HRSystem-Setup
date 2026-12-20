@@ -295,30 +295,28 @@ function Test-Owner {
 
 # ------------------------------------------------------------------ page 3: the business (name, logo, icon)
 # Everything here is optional (owner, 2026-10-23): a field left empty gets "HRSystem" (or the app's own default), a missing logo/icon becomes a plain HRSystem one.
-$null = Add-Label $pages[3] 'Emri i biznesit' 0 0 240 20 $fB
-$txtBrand = Add-Input $pages[3] 0 22 240; $txtBrand.MaxLength = 80
-$null = Add-Label $pages[3] 'Emri i shkurtër (te telefoni)' 250 0 240 20 $fB
-$txtShort = Add-Input $pages[3] 250 22 240; $txtShort.MaxLength = 24
-$null = Add-Label $pages[3] 'Emri i plotë i kompanisë' 0 62 240 20 $fB
-$txtCompany = Add-Input $pages[3] 0 84 240; $txtCompany.MaxLength = 100
-$null = Add-Label $pages[3] 'Titulli te faqja e hyrjes' 250 62 240 20 $fB
-$txtHeading = Add-Input $pages[3] 250 84 240; $txtHeading.MaxLength = 100
-$null = Add-Label $pages[3] 'Përshkrimi i shkurtër' 0 124 490 20 $fB
-$txtDesc = Add-Input $pages[3] 0 146 490; $txtDesc.MaxLength = 220
-$null = Add-Label $pages[3] 'Logoja (PNG, JPG ose WebP)' 0 186 240 20 $fB
-$btnLogo = Add-Button $pages[3] 'Zgjidh logon...' 0 208 120 30
-$lblLogo = Add-Label $pages[3] 'Standarde: HRSystem' 0 242 240 20 $fS $cMuted
+# Two names only (owner, 2026-12-20): the legal name (documents) and one short name, used as the business name, the name under the phone
+# icon and the sign-in title. No description.
+$null = Add-Label $pages[3] 'Emri i kompanisë (ligjor)' 0 0 240 20 $fB
+$txtCompany = Add-Input $pages[3] 0 22 240; $txtCompany.MaxLength = 100
+$null = Add-Label $pages[3] 'Emri i shkurtër' 250 0 240 20 $fB
+$txtBrand = Add-Input $pages[3] 250 22 240; $txtBrand.MaxLength = 24
+$null = Add-Label $pages[3] 'Kontratat, vërtetimet, raportet.' 0 54 240 20 $fS $cMuted
+$null = Add-Label $pages[3] 'Në aplikacion, te telefoni dhe te hyrja.' 250 54 240 20 $fS $cMuted
+$null = Add-Label $pages[3] 'Logoja (PNG, JPG ose WebP)' 0 96 240 20 $fB
+$btnLogo = Add-Button $pages[3] 'Zgjidh logon...' 0 118 120 30
+$lblLogo = Add-Label $pages[3] 'Standarde: HRSystem' 0 152 240 20 $fS $cMuted
 $picLogo = New-Object System.Windows.Forms.PictureBox
-$picLogo.Location = New-Object System.Drawing.Point(128, 206); $picLogo.Size = New-Object System.Drawing.Size(100, 34); $picLogo.SizeMode = 'Zoom'; $picLogo.BorderStyle = 'FixedSingle'; $picLogo.BackColor = $cSoft
+$picLogo.Location = New-Object System.Drawing.Point(128, 116); $picLogo.Size = New-Object System.Drawing.Size(100, 34); $picLogo.SizeMode = 'Zoom'; $picLogo.BorderStyle = 'FixedSingle'; $picLogo.BackColor = $cSoft
 $pages[3].Controls.Add($picLogo)
-$null = Add-Label $pages[3] 'Ikona (min. 192×192)' 250 186 240 20 $fB
-$btnIcon = Add-Button $pages[3] 'Zgjidh ikonën...' 250 208 120 30
-$lblIcon = Add-Label $pages[3] 'Standarde: HRSystem' 250 242 240 20 $fS $cMuted
+$null = Add-Label $pages[3] 'Ikona (min. 192×192)' 250 96 240 20 $fB
+$btnIcon = Add-Button $pages[3] 'Zgjidh ikonën...' 250 118 120 30
+$lblIcon = Add-Label $pages[3] 'Standarde: HRSystem' 250 152 240 20 $fS $cMuted
 $picIcon = New-Object System.Windows.Forms.PictureBox
-$picIcon.Location = New-Object System.Drawing.Point(378, 204); $picIcon.Size = New-Object System.Drawing.Size(40, 40); $picIcon.SizeMode = 'Zoom'; $picIcon.BorderStyle = 'FixedSingle'; $picIcon.BackColor = $cSoft
+$picIcon.Location = New-Object System.Drawing.Point(378, 114); $picIcon.Size = New-Object System.Drawing.Size(40, 40); $picIcon.SizeMode = 'Zoom'; $picIcon.BorderStyle = 'FixedSingle'; $picIcon.BackColor = $cSoft
 $pages[3].Controls.Add($picIcon)
-$lblBrandErr = Add-Label $pages[3] '' 0 268 490 40 $fS $cBad
-$null = Add-Label $pages[3] 'Fushat e lëna bosh plotësohen me vlerën "HRSystem". Gjithçka mund të ndryshohet më vonë te /developer.' 0 312 490 40 $fS $cMuted
+$lblBrandErr = Add-Label $pages[3] '' 0 188 490 40 $fS $cBad
+$null = Add-Label $pages[3] 'Fushat e lëna bosh plotësohen me vlerën "HRSystem". Gjithçka mund të ndryshohet më vonë te /developer.' 0 236 490 40 $fS $cMuted
 
 # The same compression the app's /setup page does in the browser: the logo up to 1200x600 (PNG, or JPEG when it would pass 900 KB), the icon a square 512x512 PNG.
 function ConvertTo-BrandImage([string]$path, [string]$kind) {
@@ -582,11 +580,12 @@ function Test-Page([int]$i) {
     }
     if ($i -eq 3) {
         # nothing is required: empty fields become HRSystem (the description and the login title keep the app's own text)
-        $b = $txtBrand.Text.Trim(); if ($b.Length -lt 2) { $b = 'HRSystem' }
-        $sh = $txtShort.Text.Trim(); if (-not $sh) { $sh = $b.Substring(0, [math]::Min(24, $b.Length)) }
-        $co = $txtCompany.Text.Trim(); if (-not $co) { $co = $b }
+        # one short name = business name, phone name and sign-in title; the legal name, else the short one
+        $co = $txtCompany.Text.Trim()
+        $b = $txtBrand.Text.Trim(); if ($b.Length -lt 2) { $b = if ($co.Length -ge 2) { $co.Substring(0, [math]::Min(24, $co.Length)) } else { 'HRSystem' } }
+        if (-not $co) { $co = $b }
         $lblBrandErr.Text = ''
-        $S.Brand = $b; $S.Short = $sh; $S.Company = $co; $S.Heading = $txtHeading.Text.Trim(); $S.Desc = $txtDesc.Text.Trim()
+        $S.Brand = $b; $S.Short = $b; $S.Company = $co; $S.Heading = $b; $S.Desc = ''
         return $true
     }
     return $true
