@@ -218,6 +218,12 @@ $cmbRepo.Location = New-Object System.Drawing.Point(0, 188); $cmbRepo.Size = New
 $cmbRepo.DisplayMember = 'Text'; Set-NiceCombo $cmbRepo
 $pages[0].Controls.Add($cmbRepo)
 $lblRepo = Add-Label $pages[0] 'Po kërkohen programet...' 0 222 490 36 $fS $cMuted
+# The key can also be typed (owner, 2026-12-21): when the stick's key does not arrive, paste it here and press Lidhu.
+$null = Add-Label $pages[0] 'Çelësi' 0 270 60 24
+$txtKey = Add-Input $pages[0] 64 262 316 $true
+$btnKey = Add-Button $pages[0] 'Lidhu' 390 262 100 36
+$btnKey.Add_Click({ [void](Connect-Repos) })
+$txtKey.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Connect-Repos) } })
 $null = Add-Label $pages[0] $verText 0 326 490 24 $fS $cMuted
 
 # The HRSystem repositories a token reaches, each with at least one version Release (never the Dashboard / Setup repos); the Template last.
@@ -244,7 +250,11 @@ function Get-RepoChoices([string]$Token) {
 function Get-SetupToken {
     # One fine-grained key for all repositories, kept on the USB stick (owner, 2026-12-20): the stick's setup passes it on
     # (HRSYSTEM_GITHUB_TOKEN, from setup-token.txt next to Install.bat on the stick), or github-token.txt next to this Install.bat.
+    if ($txtKey -and $txtKey.Text.Trim()) { return $txtKey.Text.Trim() }
     if ($env:HRSYSTEM_GITHUB_TOKEN) { return ([string]$env:HRSYSTEM_GITHUB_TOKEN).Trim() }
+    # The stick's setup also leaves the key encrypted for this Windows user (DPAPI): the Administrator restart of Install.bat drops the environment.
+    $dat = Join-Path $env:APPDATA 'HRSystem\setup-token.dat'
+    if (Test-Path $dat) { try { Add-Type -AssemblyName System.Security; $t = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String((Get-Content $dat -Raw).Trim()), $null, 'CurrentUser')); if ($t) { return $t.Trim() } } catch { } }
     $f = Join-Path $here 'github-token.txt'
     if (Test-Path $f) { $t = (Get-Content $f | Where-Object { $_.Trim() } | Select-Object -First 1); if ($t) { return ([string]$t).Trim() } }
     $gh = Get-Command gh -ErrorAction SilentlyContinue
@@ -253,7 +263,7 @@ function Get-SetupToken {
 }
 function Connect-Repos([bool]$Quiet = $false) {
     $token = Get-SetupToken
-    if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Mungon çelësi: vendoseni setup-token.txt pranë Install.bat në USB.' }; return $false }
+    if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Mungon çelësi: shkruajeni te fusha Çelësi dhe shtypni Lidhu.' }; return $false }
     $form.Cursor = 'WaitCursor'; $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Po lidhet me GitHub...'; $form.Refresh()
     try {
         $list = @(Get-RepoChoices $token)

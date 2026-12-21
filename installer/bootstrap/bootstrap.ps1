@@ -57,6 +57,16 @@ function Save-Asset([string]$url, [string]$token, [string]$target) {
         else { $f = [IO.File]::Create($target); try { $res.GetResponseStream().CopyTo($f) } finally { $f.Close() } }
     } finally { $res.Close() }
 }
+# Install.bat restarts itself as Administrator and that drops the environment, so the key is also left encrypted for this Windows user (DPAPI);
+# the setup window reads it from there. The uninstall removes the file.
+function Save-TokenForSetup([string]$token) {
+    if (-not $token) { return }
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tokenFile) | Out-Null
+        $enc = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($token), $null, 'CurrentUser')
+        Set-Content -Path $tokenFile -Value ([Convert]::ToBase64String($enc)) -Encoding ascii
+    } catch { }
+}
 function Open-Setup([string]$folder) {
     $bat = Join-Path $folder 'Install.bat'
     if (-not (Test-Path $bat)) { throw 'Install.bat nuk u gjet te setup-i i shkarkuar.' }
@@ -93,7 +103,7 @@ try {
     $form.Close()
     # The same read-only token also lets the installer fetch the client's program from the client's own repo (the repo is found from the token),
     # so nothing has to be asked again in the setup window.
-    if ($token) { $env:HRSYSTEM_GITHUB_TOKEN = $token }
+    if ($token) { $env:HRSYSTEM_GITHUB_TOKEN = $token; Save-TokenForSetup $token }
     Open-Setup $folder
 }
 catch {
@@ -104,7 +114,7 @@ catch {
     $bundled = Join-Path $zipRoot 'setup'
     if (-not $old -and (Test-Path (Join-Path $bundled 'Install.bat'))) { $old = Get-Item $bundled }
     if ($old) {
-        if ($token) { $env:HRSYSTEM_GITHUB_TOKEN = $token }
+        if ($token) { $env:HRSYSTEM_GITHUB_TOKEN = $token; Save-TokenForSetup $token }
         Open-Setup $old.FullName
     } else {
         if ($NoLaunch) { Write-Output ('GABIM: ' + $reason) } else { [void][System.Windows.Forms.MessageBox]::Show("Setup-i nuk u mor: $reason`r`n`r`nKontrollo internetin dhe tokenin.", 'HRSystem Setup', 'OK', 'Error') }
