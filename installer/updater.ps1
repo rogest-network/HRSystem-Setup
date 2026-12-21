@@ -78,7 +78,8 @@ try {
     exit 0
   }
   $newName = $newVersion
-  for ($n = 2; (Test-Path (Join-Path $script:Releases $newName)) -and ($newName -eq $installed); $n++) { $newName = "$newVersion-b$n" }
+  # A rebuild of a number already here goes to a NEW folder (-b2, -b3 ...): an existing folder may be the running one.
+  for ($n = 2; (Test-Path (Join-Path $script:Releases $newName)) -or ($newName -eq $installed); $n++) { $newName = "$newVersion-b$n" }
 
   Banner 'Backup i databazes'
   $backup = Backup-Database
