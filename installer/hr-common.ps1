@@ -307,7 +307,19 @@ function Find-AppAsset($Release) {
 }
 
 # GitHub sends the file from another address; the token must not follow it, so the redirect is followed by hand.
+# A dropped connection (owner, 2026-12-21: "An existing connection was forcibly closed" at a client) is tried again, up to 5 times.
 function Save-ReleaseAsset([string]$Url, [string]$Token, [string]$Target) {
+  for ($try = 1; ; $try++) {
+    try { Save-ReleaseAssetOnce $Url $Token $Target; return }
+    catch {
+      Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+      if ($try -ge 5) { throw }
+      Write-Host ('Lidhja u nderpre, po provohet perseri (' + ($try + 1) + '/5)...')
+      Start-Sleep -Seconds (5 * $try)
+    }
+  }
+}
+function Save-ReleaseAssetOnce([string]$Url, [string]$Token, [string]$Target) {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $request = [Net.HttpWebRequest]::Create($Url)
   $request.AllowAutoRedirect = $false
