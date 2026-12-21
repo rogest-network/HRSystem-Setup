@@ -222,7 +222,10 @@ try {
     # php.exe does not start without it. A failure here never stops the install (Install-VcRuntime in hr-common.ps1).
     Banner 'Visual C++ Runtime'
     try {
-        $vcRuntime = Install-VcRuntime
+        # A runtime that is already there is enough for MySQL: the newer one (only phpMyAdmin's PHP needs it) is left to the dashboard,
+        # so a slow network never holds the install here (owner, 2026-12-21).
+        $vcHave = Get-VcRuntimeVersion
+        $vcRuntime = if ($vcHave) { @{ Ok = $true; Message = "Microsoft Visual C++ Runtime $vcHave - mjafton per instalimin (perditesohet me vone nga Dashboard-i)" } } else { Install-VcRuntime }
         if ($vcRuntime.Ok) { Ok $vcRuntime.Message } else { Warn $vcRuntime.Message }
     } catch { Warn "Microsoft Visual C++ Runtime nuk u kontrollua ($($_.Exception.Message)). Instalimi vazhdon." }
 
