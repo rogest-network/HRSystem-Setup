@@ -255,6 +255,14 @@ function Get-SetupToken {
     # The stick's setup also leaves the key encrypted for this Windows user (DPAPI): the Administrator restart of Install.bat drops the environment.
     $dat = Join-Path $env:APPDATA 'HRSystem\setup-token.dat'
     if (Test-Path $dat) { try { Add-Type -AssemblyName System.Security; $t = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String((Get-Content $dat -Raw).Trim()), $null, 'CurrentUser')); if ($t) { return $t.Trim() } } catch { } }
+    # The stick itself (owner, 2026-12-21: the window finds the key alone): <drive>:\HRS-Setup\setup-token.txt or <drive>:\setup-token.txt on any drive.
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if (-not $d.IsReady) { continue }
+        foreach ($rel in 'HRS-Setup\setup-token.txt', 'setup-token.txt') {
+            $p = Join-Path $d.RootDirectory.FullName $rel
+            if (Test-Path $p) { $t = (Get-Content $p | Where-Object { $_.Trim() } | Select-Object -First 1); if ($t) { return ([string]$t).Trim() } }
+        }
+    }
     $f = Join-Path $here 'github-token.txt'
     if (Test-Path $f) { $t = (Get-Content $f | Where-Object { $_.Trim() } | Select-Object -First 1); if ($t) { return ([string]$t).Trim() } }
     $gh = Get-Command gh -ErrorAction SilentlyContinue
