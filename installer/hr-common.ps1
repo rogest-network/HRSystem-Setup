@@ -440,8 +440,33 @@ function Install-NodeVerified {
         $entry = $index | Where-Object { $_.version -like "v$Major.*" } | Select-Object -First 1
         if (!$entry) { Write-Host "Node.js $Major nuk u gjet te nodejs.org."; return $false }
         $v = [string]$entry.version
-        $file = "node-$v-x64.msi"
         $base = "https://nodejs.org/dist/$v"
+        # Into the install folder (owner, 2026-12-21: nothing on C:): the official ZIP, SHA-256 checked, unpacked there and put on the PATH.
+        # No MSI, so Windows Installer needs no space on C: either (msiexec failed with 112 "disk full" at a client).
+        if ($InstallDir -and -not $DownloadOnly) {
+            $zfile = "node-$v-win-x64.zip"
+            $ztmp = Join-Path $env:TEMP $zfile
+            Write-Host "Po shkarkohet Node.js $v (ZIP) ..."
+            Invoke-Download "$base/$zfile" $ztmp
+            $zsums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHASUMS256.txt").Content
+            $zline = ($zsums -split '\r?\n') | Where-Object { $_ -match ([regex]::Escape($zfile) + '\s*$') } | Select-Object -First 1
+            $zwant = if ($zline) { ($zline -split '\s+')[0].ToLower() } else { '' }
+            if (!$zwant -or $zwant -ne (Get-FileHash $ztmp -Algorithm SHA256).Hash.ToLower()) { Remove-Item $ztmp -Force -ErrorAction SilentlyContinue; Write-Host 'Kontrolli SHA-256 i Node.js deshtoi: nuk u instalua.'; return $false }
+            Write-Host 'Skedari u verifikua (SHA-256). Po shpaketohet...'
+            $unpack = $InstallDir.TrimEnd('\') + '.unpack'
+            Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($ztmp, $unpack)
+            Remove-Item $ztmp -Force -ErrorAction SilentlyContinue
+            $inner = Get-ChildItem $unpack -Directory | Select-Object -First 1
+            if (-not $inner -or -not (Test-Path (Join-Path $inner.FullName 'node.exe'))) { Write-Host 'Skedari i Node.js nuk ka node.exe.'; return $false }
+            Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $inner.FullName -Destination $InstallDir
+            Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
+            Add-MachinePath $InstallDir.TrimEnd('\')
+            return $true
+        }
+        $file = "node-$v-x64.msi"
         $tmp = Join-Path $env:TEMP $file
         Write-Host "Po shkarkohet Node.js $v ..."
         Invoke-Download "$base/$file" $tmp
