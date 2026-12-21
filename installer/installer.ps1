@@ -195,7 +195,7 @@ try {
     if (!$node) {
         # The newest release of the Node.js major the system is tested with (nodejs.org, SHA-256 checked); winget only when that cannot be done.
         Write-Host "Node.js mungon. Po instalohet versioni i fundit i provuar me sistemin (Node.js $script:HrTestedNodeMajor)..."
-        if (!(Install-NodeVerified)) {
+        if (!(Install-NodeVerified -InstallDir (Join-Path $installRoot 'nodejs'))) {
             if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'Node.js nuk u instalua dhe winget mungon. Instalo Windows App Installer dhe provo perseri.' }
             Write-Host 'Po provohet me winget...'
             Repair-Winget
@@ -230,14 +230,18 @@ try {
     $mysql = Find-Exe 'mysql.exe'
     $mysqld = Find-Exe 'mysqld.exe'
     if (!$mysql -or !$mysqld) {
+        Write-Host 'MySQL Server mungon. Po instalohet automatikisht (8.4 LTS) te dosja e instalimit...'
+        $mysqlLocalOk = $false
+        try { Install-MysqlLocal (Join-Path $installRoot 'mysql'); $mysqlLocalOk = $true } catch { Write-Host "MySQL ZIP: $($_.Exception.Message)" -ForegroundColor Yellow }
+        if (-not $mysqlLocalOk) {
         if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'MySQL mungon dhe winget nuk u gjet.' }
-        Write-Host 'MySQL Server mungon. Po instalohet automatikisht (8.4 LTS)...'
         Repair-Winget
         winget install --id Oracle.MySQL --version 8.4.9 -e --source winget --accept-package-agreements --accept-source-agreements --silent
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'Versioni 8.4.9 nuk u gjet; po provohet versioni i fundit...' -ForegroundColor Yellow
             winget install --id Oracle.MySQL -e --source winget --accept-package-agreements --accept-source-agreements --silent
             if ($LASTEXITCODE -ne 0) { throw 'Instalimi i MySQL Server deshtoi.' }
+        }
         }
         Refresh-Path
         $mysql = Find-Exe 'mysql.exe'
@@ -644,6 +648,16 @@ try {
             $cloudflared = Find-Exe 'cloudflared.exe'
             if (!$cloudflared) {
                 foreach ($p in @('C:\Program Files\cloudflared\cloudflared.exe', 'C:\Program Files (x86)\cloudflared\cloudflared.exe')) { if (Test-Path $p) { $cloudflared = $p } }
+            }
+            if (!$cloudflared) {
+                # Into the install folder, straight from Cloudflare's GitHub releases (owner, 2026-12-21: nothing on C:).
+                try {
+                    $cfDir = Join-Path $installRoot 'cloudflared'; New-Item -ItemType Directory -Force -Path $cfDir | Out-Null
+                    Write-Host 'cloudflared mungon. Po shkarkohet te dosja e instalimit...'
+                    Invoke-Download 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' (Join-Path $cfDir 'cloudflared.exe') 600
+                    Add-MachinePath $cfDir
+                    $cloudflared = Join-Path $cfDir 'cloudflared.exe'
+                } catch { Write-Host "cloudflared: $($_.Exception.Message)" -ForegroundColor Yellow; $cloudflared = $null }
             }
             if (!$cloudflared) {
                 if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'cloudflared mungon dhe winget nuk u gjet.' }

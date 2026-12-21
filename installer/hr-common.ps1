@@ -381,7 +381,7 @@ $script:HrTestedNodeMajor = 24
 # A download that the network drops is tried again, up to 5 times (owner, 2026-12-21: a client's network closes long downloads).
 function Invoke-Download([string]$Uri, [string]$OutFile, [int]$TimeoutSec = 600) {
     for ($try = 1; ; $try++) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -TimeoutSec $TimeoutSec; return }
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -TimeoutSec $TimeoutSec; return }
         catch {
             Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
             if ($try -ge 5) { throw }
@@ -389,6 +389,32 @@ function Invoke-Download([string]$Uri, [string]$OutFile, [int]$TimeoutSec = 600)
             Start-Sleep -Seconds (5 * $try)
         }
     }
+}
+# Everything of HRSystem goes into the folder the owner chose, not C: (owner, 2026-12-21): its programs are put on the Windows PATH from there.
+function Add-MachinePath([string]$Dir) {
+    $cur = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $parts = @($cur -split ';' | Where-Object { $_ })
+    if ($parts -notcontains $Dir) { [Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'Machine') }
+    Refresh-Path
+}
+# MySQL 8.4 as the official ZIP from Oracle, unpacked into <install folder>\mysql (no MSI, nothing on C:).
+function Install-MysqlLocal([string]$Dir, [string]$Version = '8.4.9') {
+    $file = "mysql-$Version-winx64.zip"
+    $zip = Join-Path $env:TEMP $file
+    Write-Host "Po shkarkohet MySQL $Version (rreth 270 MB) ..."
+    Invoke-Download "https://cdn.mysql.com/archives/mysql-8.4/$file" $zip 1800   # dev.mysql.com refuses PowerShell (403); its CDN does not
+    $unpack = $Dir + '.unpack'
+    Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host 'Po shpaketohet MySQL ...'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpack)
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    $inner = Get-ChildItem $unpack -Directory | Select-Object -First 1
+    if (-not $inner -or -not (Test-Path (Join-Path $inner.FullName 'bin\mysqld.exe'))) { throw 'Skedari i MySQL nuk ka mysqld.exe.' }
+    Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $inner.FullName -Destination $Dir
+    Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
+    Add-MachinePath (Join-Path $Dir 'bin')
 }
 # winget with a damaged source list ("0x8a15000f Data required by the source is missing") is repaired once before it is used.
 $script:HrWingetFixed = $false
@@ -407,7 +433,7 @@ function Repair-Winget {
 # administrator). -DownloadOnly stops after the check and returns the file. Returns $true (or the file) on success, $false when it could not be done:
 # the caller then falls back to winget.
 function Install-NodeVerified {
-    param([int]$Major = $script:HrTestedNodeMajor, [switch]$DownloadOnly)
+    param([int]$Major = $script:HrTestedNodeMajor, [switch]$DownloadOnly, [string]$InstallDir = '')
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $index = Invoke-RestMethod -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json'
@@ -426,7 +452,9 @@ function Install-NodeVerified {
         if (!$want -or $want -ne $got) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue; Write-Host 'Kontrolli SHA-256 i Node.js deshtoi: nuk u instalua.'; return $false }
         Write-Host 'Skedari u verifikua (SHA-256).'
         if ($DownloadOnly) { return $tmp }
-        $p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $tmp + '"'), '/qn', '/norestart' -Wait -PassThru
+        $msiArgs = @('/i', ('"' + $tmp + '"'), '/qn', '/norestart')
+        if ($InstallDir) { $msiArgs += ('INSTALLDIR="' + $InstallDir.TrimEnd('\') + '\"') }
+        $p = Start-Process msiexec.exe -ArgumentList $msiArgs -Wait -PassThru
         Remove-Item $tmp -Force -ErrorAction SilentlyContinue
         if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Write-Host "Instalimi i Node.js deshtoi (kodi $($p.ExitCode))."; return $false }
         return $true
