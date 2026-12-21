@@ -3,10 +3,9 @@
     python "Setup/Claude Studio/scripts/pack.py" 2.0.1
 
 Writes Setup/Versions/V<x.y.z>/HRSystem-<ver>.zip (the app: the GitHub Release asset every installation downloads) and
--Setup.zip (the thin Windows setup: installer/ scripts + client.json; it downloads the app from the client's repo) (a build with a
+-Setup.zip (the thin Windows setup: installer/ scripts + client.json; it downloads the app from the one program repo) (a build with a
 -N suffix, e.g. 2.15.3-1, goes in the sub-folder Setup/Versions/V<x.y.z>/V<ver>/), then puts a copy of the Setup zip in Setup/
 (older copies in Setup/ are removed only when Versions/ has the same file).
-The client copy (Regina Center SHPK/reginaV<ver>.zip) is made by hand; see README.md (root).
 Run `npm run build` and the tests first: dist/ and node_modules/ are not shipped (every installation builds).
 """
 import json
@@ -72,8 +71,8 @@ def write(path, prefix, files, installer=False):
 
 
 def thin_zip(path, repo, channel='stable', app=False):
-    """The setup zip: Install/Uninstall/Dashboard + files/ with the scripts, the dashboard and the app (files/HRSystem/). client.json names the
-    client's GitHub repository, used for updates (update.bat, the dashboard)."""
+    """The setup zip: Install/Uninstall/Dashboard + files/ with the scripts, the dashboard and the app (files/HRSystem/). client.json is empty: the
+    installer takes the one program repo (hr-common.ps1 $script:ProductRepo) for the install and for updates."""
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name in ROOT_BATS:
             z.write(os.path.join(INSTALLER_DIR, name), name)
@@ -81,8 +80,8 @@ def thin_zip(path, repo, channel='stable', app=False):
             z.write(os.path.join(INSTALLER_DIR, name), 'files/' + name)
         for rel in MANAGER:
             z.write(os.path.join(MANAGER_DIR, rel), 'files/manager/' + rel)
-        # The setup holds NO program (owner, 2026-10-23): at install time the installer takes the newest Release of the Template repo (or of the client's repo when a
-        # token is given). A change of the base program is therefore made in the Template repo only, never here.
+        # The setup holds NO program (owner, 2026-10-23): at install time the installer takes the newest Release of the one program repo
+        # (2026-12-21, read with the key). A change of the program is a Release there, never here.
         if app:  # legacy switch, off: pack.py never bundles the program any more
             for f in source_files():
                 z.write(os.path.join(SRC, f), 'files/HRSystem/' + f)

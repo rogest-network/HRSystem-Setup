@@ -142,17 +142,22 @@ try {
     $bundledPayload = $payload
     $clientFile = Join-Path $sourceRoot 'client.json'
     $client = if (Test-Path $clientFile) { Get-Content $clientFile -Raw | ConvertFrom-Json } else { $null }
-    $repoName = if ($env:HRSYSTEM_REPO) { [string]$env:HRSYSTEM_REPO } elseif ($client -and $client.repo) { [string]$client.repo } elseif ($bundled) { Get-UpdateRepo } else { 'rogest-network/HRSystem-Template' }   # no token and no client repo: the base program is the newest Release of the Template repo (owner, 2026-10-23)
+    # One program repo for every company (2026-12-21): $script:ProductRepo, unless the setup window or an old client.json names another.
+    $repoName = if ($env:HRSYSTEM_REPO) { [string]$env:HRSYSTEM_REPO } elseif ($client -and $client.repo) { [string]$client.repo } else { $script:ProductRepo }
+    # The company name of the setup window (update.json "company": the name the dashboard shows for this installation).
+    $companyName = if ($env:HRSYSTEM_COMPANY) { ([string]$env:HRSYSTEM_COMPANY).Trim() } else { '' }
     $channel = if ($env:HRSYSTEM_CHANNEL) { [string]$env:HRSYSTEM_CHANNEL } elseif ($client -and $client.channel) { [string]$client.channel } else { 'stable' }
     $ghToken = Get-GitHubToken
+    # The key and the MySQL root password of the setup window are taken into variables and removed from the environment at once: no npm,
+    # node or other child process started below may inherit them.
+    $envRootPassword = $env:HRSYSTEM_MYSQL_ROOT_PASSWORD
+    Remove-Item Env:HRSYSTEM_GITHUB_TOKEN, Env:HRSYSTEM_MYSQL_ROOT_PASSWORD -ErrorAction SilentlyContinue
     # Easiest: a file github-token.txt next to Install.bat holding the token (made in Notepad; deleted once it is saved).
     $tokenFileNextToSetup = Join-Path $sourceRoot 'github-token.txt'
     if (-not $ghToken -and (Test-Path $tokenFileNextToSetup)) { $ghToken = (Get-Content $tokenFileNextToSetup | Where-Object { $_.Trim() } | Select-Object -First 1).Trim() }
     $tokenAsked = $false
     # No token is asked here any more (owner, 2026-10-23): with a token (HRSYSTEM_GITHUB_TOKEN from the USB bootstrap, github-token.txt, gh) the client's own repo is used,
-    # without one the Template repo's newest Release (it must then be readable without a token).
-    # The repository comes from the token (owner, 2026-10-22): the setup window already found it (HRSYSTEM_REPO); otherwise the token tells.
-    if ($ghToken -and -not $env:HRSYSTEM_REPO) { $fromToken = Find-RepoFromToken $ghToken ''; if ($fromToken -and $fromToken -notmatch '-Setup$') { $repoName = $fromToken } }
+    # without one the program repo's newest Release (it must then be readable without a token).
     if ($ghToken -or -not $bundled) {
         try {
             Banner "Shkarkimi i aplikacionit nga GitHub ($repoName)"
@@ -171,7 +176,7 @@ try {
             Remove-Item $zipTemp -Force
             $payload = $downloaded
             if ($ghToken) { Save-GitHubToken $ghToken }
-            Save-UpdateSettings $repoName $channel
+            Save-UpdateSettings $repoName $channel ($repoName -ieq $script:ProductRepo) $companyName
             Remove-Item $tokenFileNextToSetup -Force -ErrorAction SilentlyContinue   # the token is stored encrypted now
             $tokenGiven = $true
         } catch {
@@ -259,8 +264,12 @@ try {
 
     $existingRootPassword = Read-KeyFileValue $keyFile 'MYSQL_ROOT_PASSWORD'
     $savedPort = Read-KeyFileValue $keyFile 'DB_PORT'
+    # Without HRSystem-Keys.txt (deleted, or not copied back) the .env of the installation still knows the port and the secrets: they are kept,
+    # never replaced by new random ones (a new APP_SECRET signs everyone out; a new DB_PASSWORD would not match the database).
+    if (-not ($savedPort -as [int]) -and ($existingCfg['DB_PORT'] -as [int])) { $savedPort = $existingCfg['DB_PORT'] }
     $isCompleted = Test-Path $marker
-    $retryState = (!$isCompleted -and (Test-Path $keyFile) -and ![string]::IsNullOrWhiteSpace($existingRootPassword) -and ($savedPort -as [int]))
+    $envState = (!$isCompleted -and ![string]::IsNullOrWhiteSpace($existingCfg['DB_PASSWORD']) -and ($existingCfg['DB_PORT'] -as [int]) -and ((Test-Path $mysqlIni) -or (Test-Path (Join-Path $mysqlData 'mysql'))))
+    $retryState = (!$isCompleted -and (((Test-Path $keyFile) -and ![string]::IsNullOrWhiteSpace($existingRootPassword) -and ($savedPort -as [int])) -or $envState))
     $resumeState = ($isCompleted -or $retryState)
     $svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 
@@ -382,18 +391,22 @@ try {
     } else {
         $rootPassword = $existingRootPassword
         if ([string]::IsNullOrWhiteSpace($rootPassword)) {
-            $rootPassword = if ($script:Auto -and $env:HRSYSTEM_MYSQL_ROOT_PASSWORD) { $env:HRSYSTEM_MYSQL_ROOT_PASSWORD } else { Read-Secret 'Shkruaj MySQL root password ekzistues' }
+            $rootPassword = if ($script:Auto -and $envRootPassword) { $envRootPassword } else { Read-Secret 'Shkruaj MySQL root password ekzistues' }
             if ([string]::IsNullOrWhiteSpace($rootPassword)) { throw 'MYSQL_ROOT_PASSWORD_NEEDED: ky kompjuter ka tashme nje MySQL te instaluar me password; shkruaje te dritarja e setup-it.' }
         }
         if (!(Wait-MySQL $mysql $rootPassword)) { throw 'MySQL root password nuk u verifikua.' }
     }
 
     Banner 'Database + schema'
+    # Each secret: the key file, else the existing .env, else a new one. An existing .env's secrets are never replaced by new random ones.
     $dbPassword = if ($resumeState) { Read-KeyFileValue $keyFile 'DB_PASSWORD' } else { $null }
+    if ([string]::IsNullOrWhiteSpace($dbPassword)) { $dbPassword = $existingCfg['DB_PASSWORD'] }
     if ([string]::IsNullOrWhiteSpace($dbPassword)) { $dbPassword = New-Secret 24 }
     $appSecret = if ($resumeState) { Read-KeyFileValue $keyFile 'APP_SECRET' } else { $null }
+    if ([string]::IsNullOrWhiteSpace($appSecret)) { $appSecret = $existingCfg['APP_SECRET'] }
     if ([string]::IsNullOrWhiteSpace($appSecret)) { $appSecret = New-Secret 32 }
     $setupToken = if ($resumeState) { Read-KeyFileValue $keyFile 'SETUP_TOKEN' } else { $null }
+    if ([string]::IsNullOrWhiteSpace($setupToken)) { $setupToken = $existingCfg['SETUP_TOKEN'] }
     if ([string]::IsNullOrWhiteSpace($setupToken)) { $setupToken = New-Secret 32 }
 
     if (!$resumeState) {
@@ -420,8 +433,26 @@ try {
         Write-Host 'Database/schema ekziston - po vazhdohet me instalimin e aplikacionit.' -ForegroundColor Green
     }
 
+    # Install.bat over a finished installation is an UPDATE (the setup window says the data is kept): like update.bat, a backup of the database
+    # first, the migrations of the new version, the switch only after the build, and the old version (and its database) back when the new one
+    # does not start. The running version keeps running until the switch.
+    $prevRelease = Get-InstalledVersion
+    $isUpdate = ($isCompleted -and $prevRelease -and (Test-Path (Join-Path $script:Releases $prevRelease)))
+    $script:UpdateBackup = $null; $script:UpdateSwitched = $false; $script:UpdateMigrated = $false
+    if ($isUpdate) {
+        Write-Host "UPDATE=$prevRelease"
+        Banner 'Backup i databazes'
+        $script:UpdateBackup = Backup-Database
+        Ok "U ruajt: $($script:UpdateBackup)"
+        Write-Host "BACKUP=$($script:UpdateBackup)"
+    }
+
     Banner "Skedaret e HRSystem $version"
-    $releaseDir = Join-Path $script:Releases $version
+    # A folder that already exists may be the one that runs now (the same version installed again, or an earlier attempt): a NEW folder
+    # (-b2, -b3 ...) is used, as update.bat does, so nothing is copied into or deleted from a running release.
+    $releaseName = $version
+    for ($n = 2; (Test-Path (Join-Path $script:Releases $releaseName)) -or ($releaseName -eq $prevRelease); $n++) { $releaseName = "$version-b$n" }
+    $releaseDir = Join-Path $script:Releases $releaseName
     New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
     Copy-Item -Path (Join-Path $payload '*') -Destination $releaseDir -Recurse -Force
     if ($script:AssetMark) { Set-Content -Path (Join-Path $releaseDir '.asset') -Value $script:AssetMark -NoNewline }
@@ -491,8 +522,32 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'npm prune deshtoi.' }
     } finally { Pop-Location }
     $cssProblem = Test-BuiltCss $releaseDir
-    if ($cssProblem) { throw $cssProblem }
-    Set-Content -Path $script:CurrentFile -Value $version -NoNewline
+    if ($cssProblem) { throw $(if ($isUpdate) { "$cssProblem Versioni $prevRelease vazhdon; asgje nuk u ndryshua. Backup: $($script:UpdateBackup)" } else { $cssProblem }) }
+
+    if ($isUpdate) {
+        # The SQL of the new version (migrations), as update.bat: with the database settings of .env, only for this one node process.
+        Banner 'SQL i versionit (migrimet)'
+        $envMap = Use-HrEnv
+        Push-Location $releaseDir
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
+        try {
+            $migLines = & $nodeExe 'server/core/migrate-cli.mjs' 2>&1
+            $migCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+            Pop-Location
+            foreach ($k in @($envMap.Keys)) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+        }
+        $migLines | ForEach-Object { Write-Host "  $_" }
+        if ($migCode -ne 0) { throw "SQL-i i versionit $version deshtoi. Aplikacioni nuk u nderrua (versioni $prevRelease vazhdon). Backup: $($script:UpdateBackup)" }
+        $script:UpdateMigrated = $true
+        Ok 'SQL u ekzekutua me sukses.'
+    }
+
+    # The switch: current.txt names the release the launcher starts. On an update it is put back (with the database of the backup) when the new
+    # version does not become healthy (see the catch at the end).
+    Set-Content -Path $script:CurrentFile -Value $releaseName -NoNewline
+    if ($isUpdate) { $script:UpdateSwitched = $true }
 
     Banner 'Windows auto-start'
     $launcher = Join-Path $installRoot 'start-hrsystem.ps1'
@@ -535,6 +590,10 @@ try {
     $serverLog = Join-Path $installRoot 'HRSystem-Server.log'
     if (!(Test-Path $serverLog)) { New-Item -ItemType File -Path $serverLog -Force | Out-Null }
 
+    if ($isUpdate) {
+        # The running launcher starts the release of current.txt again as soon as its node stops (a second launcher is not started).
+        Restart-HrApp
+    } else {
     # Stop only HRSystem node processes left by earlier installer attempts.
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
         if ($_.CommandLine -and $_.CommandLine -like "*$installRoot\releases\*server.mjs*") {
@@ -549,6 +608,7 @@ try {
     } catch {
         throw "Nisja direkte e HRSystem server deshtoi: $($_.Exception.Message)"
     }
+    }
 
     Banner 'Health check'
     # Up to 3 minutes: the first start on a slow PC can take longer than one (2026-12-21: a new install failed at 60 s and was healthy soon after).
@@ -558,6 +618,10 @@ try {
         $serverDetail = if (Test-Path $serverLog) { (Get-Content $serverLog -Tail 10 -ErrorAction SilentlyContinue) -join ' | ' } else { 'HRSystem-Server.log nuk u krijua.' }
         throw "HRSystem server nuk u be healthy ne portin $appPort. Pergjigja: $answer. Server: $serverDetail"
     }
+    # Healthy: the switch stays. Older release folders go, as update.bat does (the one before this one is kept as the way back).
+    $script:UpdateSwitched = $false
+    Get-ChildItem $script:Releases -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $releaseName -and $_.Name -ne $prevRelease } |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
     # Only after the server has proven healthy, create the startup task.
     try {
@@ -593,7 +657,6 @@ try {
             $managerDir = Join-Path $installRoot 'manager'
             New-Item -ItemType Directory -Force -Path $managerDir | Out-Null
             Copy-Item -Path (Join-Path $managerSrc '*') -Destination $managerDir -Recurse -Force
-            Copy-Item -Path (Join-Path $sourceRoot 'manager\instances.example.json') -Destination $managerDir -Force -ErrorAction SilentlyContinue   # the repo does not carry it
             $dashTask = "$taskName-Dashboard"
             Unregister-ScheduledTask -TaskName $dashTask -Confirm:$false -ErrorAction SilentlyContinue
             # It runs as the administrator who installed (at sign-in, elevated, hidden): its Hap buttons open Explorer on that desktop and
@@ -686,9 +749,9 @@ try {
         }
     }
 
-    # The repository for later updates: the one found from the token (HRSYSTEM_REPO / $repoName when a token was used), else client.json.
+    # The repository for later updates: the program repo ($repoName when a token was used, locked), else client.json.
     $clientFileForUpdates = Join-Path $sourceRoot 'client.json'
-    if ($ghToken -and $repoName) { Save-UpdateSettings $repoName $channel ([bool]$env:HRSYSTEM_REPO) }
+    if ($ghToken -and $repoName) { Save-UpdateSettings $repoName $channel ([bool]$env:HRSYSTEM_REPO -or ($repoName -ieq $script:ProductRepo)) $companyName }
     elseif (Test-Path $clientFileForUpdates) {
         try {
             $cj = Get-Content $clientFileForUpdates -Raw | ConvertFrom-Json
@@ -743,8 +806,7 @@ try {
     Write-Host "HRSystem $version u instalua ne $installRoot" -ForegroundColor Green
     Write-Host "MySQL service: HRSystemMySQL / port $mysqlPort" -ForegroundColor Green
     if ($dbTools.Ready) { Write-Host "Databaza (phpMyAdmin): gati - $dbToolsLine" -ForegroundColor Green } else { Write-Host 'Databaza (phpMyAdmin): instalohet vete nga dashboard-i (kerkon internet).' -ForegroundColor Yellow }
-    Write-Host "Keys: $keyFile" -ForegroundColor Yellow
-    Write-Host "SETUP_TOKEN: $setupToken" -ForegroundColor Yellow
+    Write-Host "Keys (edhe SETUP_TOKEN): $keyFile" -ForegroundColor Yellow
     $shownUrl = if ($dashboardUrl) { $dashboardUrl } else { 'http://127.0.0.1:3500' }
     Write-Host "DASHBOARD-i: $shownUrl (shortcut `"HRSystem Dashboard`" ne desktop; adresa ruhet edhe te $installRoot\dashboard-url.txt)." -ForegroundColor Green
     Write-Host 'Aty zgjedh: krijo pronarin (/setup) OSE importo fillimisht databazen e vjeter, pastaj hap hyrjen.' -ForegroundColor Green
@@ -756,9 +818,27 @@ try {
     exit 0
 }
 catch {
+    $failure = $_
+    # An update whose new version was switched in but did not become healthy: the old version comes back, with the database of the backup
+    # when the migrations of the new version already ran. The lines ROLLBACK= / ROLLBACK_DB= tell the setup window what happened.
+    if ($script:UpdateSwitched -and $prevRelease) {
+        Write-Host "`nVersioni i ri nuk u nis. Po kthehet versioni $prevRelease..." -ForegroundColor Yellow
+        try {
+            Set-Content -Path $script:CurrentFile -Value $prevRelease -NoNewline
+            if ($script:UpdateMigrated -and $script:UpdateBackup) {
+                $restoreError = Restore-Database $script:UpdateBackup
+                if ($restoreError) { Write-Host "Databaza NUK u rikthye ($restoreError). Backup-i: $($script:UpdateBackup)" -ForegroundColor Red; Write-Host "ROLLBACK_DB=FAIL|$($script:UpdateBackup)" }
+                else { Write-Host "Databaza u rikthye nga backup-i: $($script:UpdateBackup)" -ForegroundColor Green; Write-Host "ROLLBACK_DB=OK|$($script:UpdateBackup)" }
+            }
+            Restart-HrApp
+            $back = Wait-Health $appPort 180
+            if ($back) { Write-Host "Versioni $prevRelease punon perseri." -ForegroundColor Green } else { Write-Host "Edhe versioni $prevRelease nuk pergjigjet: shiko HRSystem-Server.log." -ForegroundColor Red }
+            Write-Host ("ROLLBACK=" + $(if ($back) { 'OK' } else { 'FAIL' }) + "|$prevRelease")
+        } catch { Write-Host "Kthimi i versionit $prevRelease deshtoi: $($_.Exception.Message)" -ForegroundColor Red; Write-Host "ROLLBACK=FAIL|$prevRelease" }
+    }
     try { Stop-Transcript | Out-Null } catch {}
-    Write-Host "`nGABIM: $($_.Exception.Message)" -ForegroundColor Red
-    if ($_.Exception.Message -match 'denied|Access') {
+    Write-Host "`nGABIM: $($failure.Exception.Message)" -ForegroundColor Red
+    if ($failure.Exception.Message -match 'denied|Access') {
         # Shown so a photo of this screen tells us exactly what blocks the write.
         Write-Host '--- Diagnostikim (leje) ---' -ForegroundColor DarkGray
         try { & icacls.exe $installRoot 2>&1 | Select-Object -First 8 | ForEach-Object { Write-Host "$_" -ForegroundColor DarkGray } } catch {}

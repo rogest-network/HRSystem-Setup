@@ -9,6 +9,8 @@
 #   The Cloudflare Tunnel service of this installation is always removed; HRSYSTEM_KEEP_CLOUDFLARED=1 keeps the cloudflared program, 0 uninstalls it.
 #   HRSYSTEM_KEEP_PROGRAMS=1 keeps Node.js and MySQL Server; 0 uninstalls both (MySQL Server only when no other MySQL service is left).
 #   Without the window (no variable) the programs stay, as before.
+#   Only programs OUTSIDE the installation folder can be kept: Node.js, MySQL and cloudflared that the setup put into <root>\nodejs, \mysql,
+#   \cloudflared go with the folder, and their Machine PATH entries are removed.
 # Output: "=== step ===" lines (the window turns them into a progress bar) and, last, "=== READY ===" or "GABIM: ...".
 $ErrorActionPreference = 'Stop'
 
@@ -29,6 +31,38 @@ function Is-Admin {
 }
 
 function Step([string]$name) { Write-Host "=== $name ===" -ForegroundColor Cyan }
+
+# The programs the setup put INSIDE the installation folder (<root>\nodejs, <root>\mysql, <root>\cloudflared) go with the folder: they cannot be kept.
+$inRoot = @{
+    Node = (Test-Path -LiteralPath (Join-Path $installRoot 'nodejs\node.exe'))
+    Mysql = (Test-Path -LiteralPath (Join-Path $installRoot 'mysql\bin\mysqld.exe'))
+    Cloudflared = (Test-Path -LiteralPath (Join-Path $installRoot 'cloudflared\cloudflared.exe'))
+}
+
+# Removes from the Machine PATH every entry inside the installation folder (the setup adds <root>\nodejs, <root>\mysql\bin, <root>\cloudflared).
+# The PATH is read as stored (unexpanded) and written back as REG_EXPAND_SZ. Returns the entries removed.
+function Remove-RootFromMachinePath {
+    $removed = @()
+    try {
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+        try {
+            $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $prefix = $installRoot.TrimEnd('\') + '\'
+            $keep = @(); foreach ($p in @($cur -split ';' | Where-Object { $_ })) {
+                $full = $p.TrimEnd('\') + '\'
+                if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $removed += $p } else { $keep += $p }
+            }
+            if ($removed.Count) {
+                $key.SetValue('Path', ($keep -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                try {
+                    if (-not ('HrUninstall.Env' -as [type])) { Add-Type -Namespace HrUninstall -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);' }
+                    $res = [UIntPtr]::Zero; [void][HrUninstall.Env]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$res)
+                } catch { }
+            }
+        } finally { $key.Close() }
+    } catch { Write-Host "PATH-i i Windows nuk u pastrua: $($_.Exception.Message)" -ForegroundColor Yellow }
+    return $removed
+}
 
 function Read-EnvFile([string]$Path) {
     $cfg = @{}
@@ -190,7 +224,7 @@ try {
     Step 'Tuneli Cloudflare'
     if (-not $sandbox -and (Get-Service -Name 'Cloudflared' -ErrorAction SilentlyContinue)) {
         $cf = Get-Command cloudflared.exe -ErrorAction SilentlyContinue
-        $cfPath = if ($cf) { $cf.Source } else { @('C:\Program Files\cloudflared\cloudflared.exe', 'C:\Program Files (x86)\cloudflared\cloudflared.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+        $cfPath = if ($cf) { $cf.Source } else { @((Join-Path $installRoot 'cloudflared\cloudflared.exe'), 'C:\Program Files\cloudflared\cloudflared.exe', 'C:\Program Files (x86)\cloudflared\cloudflared.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1 }
         if ($cfPath) {
             try { & $cfPath service uninstall 2>$null | Out-Null; Write-Host 'Cloudflare Tunnel u hoq.' -ForegroundColor Green } catch { Write-Host 'Tuneli nuk u hoq: ekzekuto "cloudflared service uninstall".' -ForegroundColor Yellow }
         } else { Write-Host 'cloudflared.exe nuk u gjet; ekzekuto "cloudflared service uninstall".' -ForegroundColor Yellow }
@@ -215,7 +249,19 @@ try {
             if ($proc.ExitCode -in 0, 1605, 3010) { Write-Host "$($p.DisplayName) u cinstalua." -ForegroundColor Green }
             else { Write-Host "$($p.DisplayName) nuk u cinstalua (kodi $($proc.ExitCode)); hiqe nga Settings > Apps." -ForegroundColor Yellow }
         }
-        if ($keepPrograms) { Write-Host 'Node.js dhe MySQL Server u mbajten (sipas zgjedhjes).' -ForegroundColor Green }
+        # Only what is outside the installation folder can be kept; say truthfully what stays.
+        $keptOutside = @()
+        if ($keepPrograms) {
+            if (@($products | Where-Object { $_.DisplayName -eq 'Node.js' }).Count) { $keptOutside += 'Node.js' }
+            if (@($products | Where-Object { $_.DisplayName -match '^MySQL Server \d' }).Count) { $keptOutside += 'MySQL Server' }
+        }
+        if ($keepCloudflared -and @($products | Where-Object { $_.DisplayName -eq 'cloudflared' }).Count) { $keptOutside += 'cloudflared' }
+        if ($keptOutside.Count) { Write-Host "U mbajten (sipas zgjedhjes, jashte dosjes se instalimit): $($keptOutside -join ', ')." -ForegroundColor Green }
+        $inside = @(); if ($inRoot.Node) { $inside += 'Node.js' }; if ($inRoot.Mysql) { $inside += 'MySQL Server' }; if ($inRoot.Cloudflared) { $inside += 'cloudflared' }
+        if ($inside.Count) { Write-Host "Brenda dosjes se instalimit ($installRoot), hiqen bashke me te: $($inside -join ', ')." -ForegroundColor Green }
+        # The PATH entries the setup added for folders inside the installation go too.
+        $gone = @(Remove-RootFromMachinePath)
+        if ($gone.Count) { Write-Host "U hoqen nga PATH-i i Windows: $($gone -join '; ')" -ForegroundColor Green }
     }
 
     # 5. Leftovers outside the folders: logs and temporary files of the setup.
@@ -267,8 +313,8 @@ Remove-Item -LiteralPath (Join-Path '$env:LOCALAPPDATA' 'HRSystem-Setup') -Recur
     if ($backup) { Write-Host "Eksporti i databazes: $backup (importoje me dashboard-in ose sql-import.bat pas instalimit te ri)." -ForegroundColor Green }
     if ($keys) { Write-Host "Celesat (databaza, APP_SECRET, tokenat): $keys" -ForegroundColor Green }
     if (-not $keepDb) { Write-Host 'Databaza NUK u ruajt: nuk mbeti asgje ne kete kompjuter.' -ForegroundColor Yellow }
-    if ($keepPrograms) { Write-Host 'Node.js dhe MySQL Server u mbajten.' -ForegroundColor DarkGray }
-    if ($keepCloudflared) { Write-Host 'Programi cloudflared u mbajt.' -ForegroundColor DarkGray }
+    if (-not $sandbox -and $keptOutside.Count) { Write-Host "U mbajten: $($keptOutside -join ', ')." -ForegroundColor DarkGray }
+    if (-not $sandbox -and $inside.Count) { Write-Host "Hiqen bashke me dosjen: $($inside -join ', ')." -ForegroundColor DarkGray }
     Step 'READY'
     exit 0
 }

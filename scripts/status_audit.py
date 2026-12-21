@@ -4,10 +4,11 @@
 
 Prints OK / WARN / FAIL lines for:
   1. one version number everywhere (Source/package.json, the lock, README, Versions/README.txt, the app zip inside Versions/V<x>/);
-  2. local storage (Setup/Versions/V<x>/ has the app zip, the Setup zip, the Template zip; the one-time SQL when the version has a migration);
-  3. GitHub (Regina: every local version has its Release and the asset has the local size; Template: ONE Release with the current number;
-     Setup repo: newest Release; Dashboard: the version in manager/server.mjs is the newest commit and has a tag);
-  4. Source against the released Regina main (which files are changed and NOT released yet);
+  2. local storage (Setup/Versions/V<x>/ has the app zip and the Setup zip; the one-time SQL when the version has a migration);
+  3. GitHub (the ONE program repo, rogest-network/HRSystem-APP: every recent local version has its Release and the asset has the local size;
+     Setup repo: newest Release; Dashboard: the version in manager/server.mjs is the newest commit and has a tag). Since 2026-12-21 there is
+     no Template and no per-company repo any more;
+  4. Source against the released main of the program repo (which files are changed and NOT released yet);
   5. code hygiene (files over 900 lines = FAIL, the strict limit; aim for 800; migrations against the schema list).
 Needs `gh` signed in (read-only calls). It is the automatic half of the audit: the manual half is in HANDBOOK.md section 8.
 """
@@ -15,11 +16,14 @@ import filecmp, io, json, os, re, subprocess, sys, tarfile, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETUP = os.path.abspath(os.path.join(HERE, '..'))                 # Setup/ (the HRSystem-Setup repo)
-STUDIO = os.path.join(SETUP, 'Claude Studio')                      # the Regina clone
+STUDIO = os.path.join(SETUP, 'Claude Studio')                      # the clone of the program repo
 ROOT = os.path.abspath(os.path.join(SETUP, '..'))
 SRC = os.path.join(STUDIO, 'Source')
 VERSIONS = os.path.join(SETUP, 'Versions')
 ORG = 'rogest-network'
+# The one program repo of every company (2026-12-21). It is the earlier company repo renamed on GitHub; GitHub redirects the old name,
+# so this name works for every call here as soon as the rename is done.
+PROGRAM_REPO = f'{ORG}/HRSystem-APP'
 results = {'OK': 0, 'WARN': 0, 'FAIL': 0}
 
 
@@ -52,6 +56,17 @@ def vkey(v):
     return tuple(int(x) for x in re.findall(r'\d+', v)[:3])
 
 
+def app_zip_in(folder, v):
+    """The app zip of a version folder: HRSystem-<v>.zip, else the one zip of a renumbered folder (2026-12-21: e.g. V2.0.9 holds
+    HRSystem-2.3.5.zip, the Release asset keeps its file name), else the old Hostinger name. None when there is none."""
+    names = os.listdir(folder) if os.path.isdir(folder) else []
+    for n in (f'HRSystem-{v}.zip', f'HRSystemV{v}-Hostinger.zip'):
+        if n in names:
+            return os.path.join(folder, n)
+    other = sorted(n for n in names if re.fullmatch(r'HRSystem-\d+\.\d+\.\d+\.zip', n))
+    return os.path.join(folder, other[0]) if len(other) == 1 else None
+
+
 def check_versions():
     print('\n== 1. One version number everywhere')
     ver = json.loads(read(os.path.join(SRC, 'package.json')))['version']
@@ -78,12 +93,9 @@ def check_local(ver):
         v = d[1:]
         base = os.path.join(VERSIONS, d)
         names = set(os.listdir(base))
-        app = f'HRSystem-{v}.zip' in names or f'HRSystemV{v}-Hostinger.zip' in names
-        setup = f'HRSystemV{v}-Setup.zip' in names
-        tpl = os.path.exists(os.path.join(base, 'Template', f'HRSystem-{v}.zip'))
+        app = app_zip_in(base, v) is not None
+        setup = any(re.fullmatch(r'HRSystemV[\d.]+-Setup\.zip', n) for n in names)
         miss = [t for t, ok in [('app zip', app), ('Setup zip', setup)] if not ok]
-        if vkey(v) >= (1, 0, 3) and not tpl:
-            miss.append('Template zip')
         say('OK' if not miss else 'WARN', f'{d}: ' + ('complete' if not miss else 'missing ' + ', '.join(miss)))
     cur = os.path.join(VERSIONS, 'V' + ver)
     say('OK' if os.path.exists(os.path.join(cur, 'DatabaseSchema.sql')) else 'WARN', f'V{ver} keeps its DatabaseSchema.sql')
@@ -91,40 +103,33 @@ def check_local(ver):
 
 def check_github(ver):
     print('\n== 3. GitHub')
-    rel = gh_json('release', 'list', '-R', f'{ORG}/HRSystem-ReginaCenter', '--limit', '50', '--json', 'tagName,isLatest')
+    rel = gh_json('release', 'list', '-R', PROGRAM_REPO, '--limit', '100', '--json', 'tagName,isLatest')
     if rel is None:
-        say('WARN', 'cannot read the Regina repo (gh not signed in?)')
+        say('WARN', f'cannot read the program repo {PROGRAM_REPO} (gh not signed in?)')
         return
     tags = {r['tagName']: r for r in rel}
     latest = [r['tagName'] for r in rel if r['isLatest']]
-    say('OK' if latest == ['v' + ver] else 'FAIL', f'Regina: Latest Release = {latest}, Source = v{ver}')
-    # Since 2026-12-20 (owner) the Regina repo keeps the 6 newest Releases; the older zips exist on this PC only.
-    KEEP_RELEASES = 6
-    keep = sorted([d for d in os.listdir(VERSIONS) if re.fullmatch(r'V\d+\.\d+\.\d+', d)], key=vkey)[-KEEP_RELEASES:]
-    say('OK', f'Regina: {len(tags)} Release(s) on GitHub (the rule: keep the {KEEP_RELEASES} newest)')
+    say('OK' if latest == ['v' + ver] else 'FAIL', f'Program: Latest Release = {latest}, Source = v{ver}')
+    # Every Release is kept from now on; the oldest zips (deleted from GitHub earlier) exist on this PC only, so only the newest
+    # local versions are compared with GitHub.
+    CHECK_NEWEST = 6
+    keep = sorted([d for d in os.listdir(VERSIONS) if re.fullmatch(r'V\d+\.\d+\.\d+', d)], key=vkey)[-CHECK_NEWEST:]
+    say('OK', f'Program: {len(tags)} Release(s) on GitHub (every Release is kept; the {CHECK_NEWEST} newest local versions are compared)')
     for d in keep:
         v = d[1:]
         if 'v' + v not in tags:
-            say('WARN', f'Regina: no Release v{v}')
+            say('WARN', f'Program: no Release v{v}')
             continue
-        info = gh_json('release', 'view', 'v' + v, '-R', f'{ORG}/HRSystem-ReginaCenter', '--json', 'assets')
+        info = gh_json('release', 'view', 'v' + v, '-R', PROGRAM_REPO, '--json', 'assets')
         sizes = {a['name']: a['size'] for a in (info or {}).get('assets', [])}
-        local = [os.path.join(VERSIONS, d, n) for n in (f'HRSystem-{v}.zip', f'HRSystemV{v}-Hostinger.zip')]
-        local = next((p for p in local if os.path.exists(p)), None)
+        local = app_zip_in(os.path.join(VERSIONS, d), v)
         if not local:
-            say('WARN', f'Regina v{v}: no local zip to compare')
-        elif sizes.get(os.path.basename(local)) == os.path.getsize(local):
-            say('OK', f'Regina v{v}: asset {os.path.basename(local)} has the local size')
+            say('WARN', f'Program v{v}: no local zip to compare')
+        elif os.path.getsize(local) in sizes.values():
+            # (a renumbered Release keeps its zip, whose name still carries the old number: the size is what counts)
+            say('OK', f'Program v{v}: an asset has the size of the local {os.path.basename(local)}')
         else:
-            say('FAIL', f'Regina v{v}: asset {sizes} differs from local {os.path.basename(local)} ({os.path.getsize(local)})')
-    t = gh_json('release', 'list', '-R', f'{ORG}/HRSystem-Template', '--limit', '50', '--json', 'tagName')
-    tn = [r['tagName'] for r in (t or [])]
-    say('OK' if tn == ['v' + ver] else 'FAIL', f'Template: Releases = {tn} (must be exactly [v{ver}])')
-    tzip = os.path.join(VERSIONS, 'V' + ver, 'Template', f'HRSystem-{ver}.zip')
-    ti = gh_json('release', 'view', 'v' + ver, '-R', f'{ORG}/HRSystem-Template', '--json', 'assets') if tn else None
-    if ti and os.path.exists(tzip):
-        sz = {a['name']: a['size'] for a in ti['assets']}.get(f'HRSystem-{ver}.zip')
-        say('OK' if sz == os.path.getsize(tzip) else 'FAIL', f'Template asset size {sz} vs local {os.path.getsize(tzip)}')
+            say('FAIL', f'Program v{v}: asset {sizes} differs from local {os.path.basename(local)} ({os.path.getsize(local)})')
     s = gh_json('release', 'list', '-R', f'{ORG}/HRSystem-Setup', '--limit', '5', '--json', 'tagName,isLatest')
     say('OK' if s else 'WARN', 'Setup repo newest Release: ' + (', '.join(r['tagName'] for r in s if r['isLatest']) if s else 'unreadable'))
     dv = re.search(r"DASH_VERSION = '([^']+)'", read(os.path.join(STUDIO, 'manager', 'server.mjs')))
@@ -136,7 +141,7 @@ def check_github(ver):
 
 
 def check_unreleased():
-    print('\n== 4. Source against the released Regina main')
+    print('\n== 4. Source against the released main of the program repo')
     sh('git', 'fetch', '-q', 'origin', cwd=STUDIO)
     code, _ = sh('git', 'rev-parse', '--verify', 'origin/main', cwd=STUDIO)
     if code != 0:

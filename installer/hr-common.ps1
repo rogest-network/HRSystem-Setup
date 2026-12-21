@@ -11,6 +11,8 @@ $script:CurrentFile = Join-Path $script:Root 'current.txt'
 $script:EnvFile = Join-Path $script:Root '.env'
 $script:TokenFile = Join-Path $script:Root 'github.token'
 $script:UpdateConfig = Join-Path $script:Root 'update.json'
+# The ONE program repository of every company (2026-12-21): installs, updates and the setup window read the program from here.
+$script:ProductRepo = 'rogest-network/HRSystem-APP'
 $script:Backups = Join-Path $script:DataRoot 'Backups'
 $script:TaskName = if ($env:HRSYSTEM_TASK) { $env:HRSYSTEM_TASK } else { 'HRSystem' }
 # npm's "New major version of npm available" notice ignores the log level and goes to stderr, which older scripts took for an error (2026-10-30).
@@ -65,6 +67,25 @@ function Use-HrEnv {
 function Get-InstalledVersion {
   if (-not (Test-Path $script:CurrentFile)) { return $null }
   return (Get-Content $script:CurrentFile -Raw).Trim()
+}
+
+# The installed release name (current.txt) as a version number to compare with GitHub. On 2026-12-21 the releases 2.1.1-2.3.5 were renumbered
+# 2.0.3-2.0.9 and the old 2.1.0 became 2.0.2, so an install still named by its old number counts as that new, lower number (a new 2.1.0 is
+# then newer). The old 2.1.0 is told from a new one by the asset id in releases\<name>\.asset. The folder name itself never changes.
+function Get-ProductVersion([string]$Installed) {
+  if (-not $Installed) { return $Installed }
+  $name = $Installed.Trim()
+  $base = $name -replace '-b\d+$', ''
+  $renamed = @{ '2.1.1' = '2.0.3'; '2.3.0' = '2.0.4'; '2.3.1' = '2.0.5'; '2.3.2' = '2.0.6'; '2.3.3' = '2.0.7'; '2.3.4' = '2.0.8'; '2.3.5' = '2.0.9' }
+  if ($renamed.ContainsKey($base)) { return $renamed[$base] }
+  if ($base -eq '2.1.0') {
+    $mark = Join-Path (Join-Path $script:Releases $name) '.asset'
+    if (Test-Path -LiteralPath $mark) {
+      $m = ([string](Get-Content -LiteralPath $mark -Raw)).Trim()
+      if ($m.StartsWith('915985793:') -or $m.StartsWith('915988811:')) { return '2.0.2' }
+    }
+  }
+  return $base
 }
 
 # 1.2.10 > 1.2.9: compare the numbers one by one (-1, 0, 1).
@@ -222,25 +243,65 @@ function Read-Secret([string]$Prompt) {
 function Get-UpdateSettings {
   # No repository is built in (owner, 2026-10-22): it comes from update.json, and that is written from the GitHub token (Resolve-UpdateRepo).
   $settings = @{ repo = ''; channel = 'stable' }
-  if (Test-Path $script:UpdateConfig) {
-    try {
-      $j = Get-Content $script:UpdateConfig -Raw | ConvertFrom-Json
-      if ($j.repo) { $settings.repo = [string]$j.repo }
-      if ($j.channel) { $settings.channel = [string]$j.channel }
-      if ($j.locked) { $settings.locked = $true }
-    } catch { }
-  }
+  $j = Read-UpdateJson
+  if ($j.repo) { $settings.repo = [string]$j.repo }
+  if ($j.channel) { $settings.channel = [string]$j.channel }
+  if ($j.locked) { $settings.locked = $true }
+  if ($j.company) { $settings.company = [string]$j.company }
   return $settings
 }
 function Get-UpdateRepo { return (Get-UpdateSettings).repo }
-# "locked": the program was chosen in the setup (one key for all repositories, owner 2026-12-20): later updates stay on it, the key
-# never moves the installation to another repository.
-function Save-UpdateSettings([string]$Repo, [string]$Channel, [bool]$Locked = $false) {
-  if (-not $Locked) { $Locked = [bool](Get-UpdateSettings).locked }
+# Every key of update.json (the dashboard keeps its own keys there too, e.g. company, movedFrom), in file order. Read as UTF-8 (the dashboard
+# writes UTF-8 without a BOM). Empty when the file is missing or broken.
+function Read-UpdateJson {
+  $data = [ordered]@{}
+  if (Test-Path -LiteralPath $script:UpdateConfig) {
+    try {
+      $j = [IO.File]::ReadAllText($script:UpdateConfig, [Text.Encoding]::UTF8) | ConvertFrom-Json
+      foreach ($p in $j.PSObject.Properties) { $data[$p.Name] = $p.Value }
+    } catch { }
+  }
+  return $data
+}
+# Writes update.json as pure ASCII: a company name with e.g. "e" with diaeresis is written as a \u escape, so every reader gets the same text.
+function Write-UpdateJson($Data) {
+  $json = ConvertTo-Json -InputObject $Data
+  $json = [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
   Remove-Item $script:UpdateConfig -Force -ErrorAction SilentlyContinue   # an old file with other permissions must not block the new one
-  $data = @{ repo = $Repo; channel = $Channel }
-  if ($Locked) { $data.locked = $true }
-  Set-Content -Path $script:UpdateConfig -Value ($data | ConvertTo-Json) -Encoding ascii
+  Set-Content -Path $script:UpdateConfig -Value $json -Encoding ascii
+}
+# "locked": the program was chosen in the setup (one key for all repositories, owner 2026-12-20): later updates stay on it, the key
+# never moves the installation to another repository. The other keys of the file (company, movedFrom ...) are kept; `Company` sets the company.
+function Save-UpdateSettings([string]$Repo, [string]$Channel, [bool]$Locked = $false, [string]$Company = '') {
+  $data = Read-UpdateJson
+  if (-not $Locked) { $Locked = [bool]$data['locked'] }
+  $data['repo'] = $Repo; $data['channel'] = $Channel
+  if ($Locked) { $data['locked'] = $true } elseif ($data.Contains('locked')) { $data.Remove('locked') }
+  if ($Company) { $data['company'] = $Company }
+  Write-UpdateJson $data
+}
+
+# One program repo (2026-12-21): an install that still follows an old per-company repo (HRSystem-<company> or the Template) is moved to
+# $script:ProductRepo, but only when that repo answers with this PC's key and has a version Release; otherwise nothing changes. update.json
+# keeps its other keys and gets locked, company (from the old name, when it has none) and movedFrom. Returns the settings to use.
+function Move-OldProductRepo([string]$Token, $Settings) {
+  $old = [string]$Settings.repo
+  $m = [regex]::Match($old, '^[^/]+/HRSystem(-(ReginaCenter|AuroraCenter|Template))?$', 'IgnoreCase')
+  if (-not $m.Success -or -not $Token) { return $Settings }
+  try {
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($script:ProductRepo)/releases?per_page=20" -Headers (Get-GitHubHeaders $Token) -TimeoutSec 20
+    $ok = @($rel | ForEach-Object { $_ } | Where-Object { $_ -and -not $_.draft -and $_.tag_name -match '^[vV]\d+\.\d+\.\d+$' }).Count -gt 0
+  } catch { $ok = $false }
+  if (-not $ok) { return $Settings }
+  $data = Read-UpdateJson
+  $data['repo'] = $script:ProductRepo
+  if (-not $data['channel']) { $data['channel'] = $Settings.channel }
+  $data['locked'] = $true
+  if (-not $data['company']) { $data['company'] = $(if ($m.Groups[2].Success) { $m.Groups[2].Value } else { 'HRSystem' }) }
+  $data['movedFrom'] = $old
+  Write-UpdateJson $data
+  Write-Host "Programi tani merret nga $($script:ProductRepo) (me pare $old)."
+  return (Get-UpdateSettings)
 }
 
 # The repository the updates come from is the one the GitHub token can read (owner, 2026-10-22: not a repository fixed in the setup). A fine-grained token
@@ -259,6 +320,8 @@ function Find-RepoFromToken([string]$Token, [string]$Prefer = '') {
   }
   if (-not $names.Count) { return '' }
   if ($Prefer) { $hit = $names | Where-Object { $_ -ieq $Prefer } | Select-Object -First 1; if ($hit) { return $hit } }
+  # the one program repo first, when the token reaches it (2026-12-21)
+  $hit = $names | Where-Object { $_ -ieq $script:ProductRepo } | Select-Object -First 1; if ($hit) { return $hit }
   # Order: the client's own HRSystem-* repos, then the Template, then any other (never the Dashboard / Test repo); the first one that has a Release wins
   # (a token that also reaches the public Dashboard repo must not pick it: it has no Release).
   $own = @($names | Where-Object { $_ -match '/HRSystem-' -and $_ -notmatch '-(Template|Dashboard|Test|Setup)$' })
@@ -274,6 +337,8 @@ function Find-RepoFromToken([string]$Token, [string]$Prefer = '') {
 }
 # The repo for an update: from the token; saved to update.json when it changed. When the token cannot list repositories the saved one stays.
 function Resolve-UpdateRepo([string]$Token, $Settings) {
+  $Settings = Move-OldProductRepo $Token $Settings
+  if ($Settings.repo -ieq $script:ProductRepo) { return $Settings.repo }
   if ($Settings.locked -and $Settings.repo) { return $Settings.repo }
   $found = Find-RepoFromToken $Token $Settings.repo
   if (-not $found) { return $Settings.repo }
@@ -361,6 +426,40 @@ function Backup-Database {
   return $file
 }
 
+# Puts a backup made by Backup-Database back: every table of the database is dropped first (also the ones a migration added), then the file is
+# loaded with the mysql client of this installation. It never throws: returns '' when the database was restored, otherwise the reason.
+function Restore-Database([string]$File) {
+  try {
+    if (-not $File -or -not (Test-Path -LiteralPath $File)) { return "backup-i nuk u gjet ($File)" }
+    $mysql = Find-Exe 'mysql.exe'
+    if (-not $mysql) { return 'mysql.exe nuk u gjet' }
+    $cfg = Read-HrEnv
+    $base = @("--user=$($cfg['DB_USER'])", '--protocol=TCP', "--host=$($cfg['DB_HOST'])", "--port=$($cfg['DB_PORT'])", '--default-character-set=utf8mb4')
+    $old = $env:MYSQL_PWD
+    $env:MYSQL_PWD = $cfg['DB_PASSWORD']
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'   # a native warning on stderr is not a failure; the exit code is
+    $drop = Join-Path $env:TEMP ('hr-restore-' + [guid]::NewGuid().ToString('N') + '.sql')
+    try {
+      $tables = & $mysql @base '-N' '-B' '-e' "SHOW FULL TABLES WHERE Table_type='BASE TABLE'" $cfg['DB_NAME'] 2>$null
+      if ($LASTEXITCODE -ne 0) { return 'lista e tabelave nuk u lexua' }
+      $lines = @('SET FOREIGN_KEY_CHECKS=0;') + @($tables | Where-Object { $_ } | ForEach-Object { 'DROP TABLE IF EXISTS `' + (([string]$_ -split "`t")[0]).Replace('`', '``') + '`;' }) + @('SET FOREIGN_KEY_CHECKS=1;')
+      [IO.File]::WriteAllText($drop, ($lines -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
+      foreach ($f in @($drop, $File)) {
+        $errFile = Join-Path $env:TEMP ('hr-restore-err-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $p = Start-Process -FilePath $mysql -ArgumentList ($base + @($cfg['DB_NAME'])) -RedirectStandardInput $f -RedirectStandardError $errFile -Wait -NoNewWindow -PassThru
+        $msg = if (Test-Path $errFile) { ((Get-Content $errFile) | Where-Object { $_ -notmatch 'Using a password' }) -join ' ' } else { '' }
+        Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+        if ($p.ExitCode -ne 0) { return "mysql deshtoi: $msg" }
+      }
+      return ''
+    } finally {
+      Remove-Item $drop -Force -ErrorAction SilentlyContinue
+      $ErrorActionPreference = $prevEap
+      $env:MYSQL_PWD = $old
+    }
+  } catch { return $_.Exception.Message }
+}
+
 function Show-Result([bool]$Success, [string]$Message) {
   Write-Host ''
   if ($Success) {
@@ -391,11 +490,27 @@ function Invoke-Download([string]$Uri, [string]$OutFile, [int]$TimeoutSec = 600)
     }
 }
 # Everything of HRSystem goes into the folder the owner chose, not C: (owner, 2026-12-21): its programs are put on the Windows PATH from there.
+# The Machine PATH is read as it is stored (%SystemRoot% and the like stay unexpanded) and written back as REG_EXPAND_SZ, so the other entries keep working.
 function Add-MachinePath([string]$Dir) {
-    $cur = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $parts = @($cur -split ';' | Where-Object { $_ })
-    if ($parts -notcontains $Dir) { [Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'Machine') }
+    $Dir = $Dir.TrimEnd('\')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try {
+        $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $parts = @($cur -split ';' | Where-Object { $_ })
+        if (-not @($parts | Where-Object { $_.TrimEnd('\') -ieq $Dir }).Count) {
+            $key.SetValue('Path', (($parts + $Dir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            Send-EnvironmentChanged
+        }
+    } finally { $key.Close() }
     Refresh-Path
+}
+# Tells running programs (Explorer) that the environment changed, as [Environment]::SetEnvironmentVariable does. Best effort.
+function Send-EnvironmentChanged {
+    try {
+        if (-not ('HrNative.Env' -as [type])) { Add-Type -Namespace HrNative -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);' }
+        $res = [UIntPtr]::Zero
+        [void][HrNative.Env]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$res)
+    } catch { }
 }
 # MySQL 8.4 as the official ZIP from Oracle, unpacked into <install folder>\mysql (no MSI, nothing on C:).
 function Install-MysqlLocal([string]$Dir, [string]$Version = '8.4.9') {

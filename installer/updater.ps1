@@ -3,7 +3,7 @@
 #   update.bat check      only says whether a newer version exists
 #   update.bat <zip>      installs that HRSystem-<x>.zip (no GitHub needed)
 # Steps: database backup -> unzip -> install packages and build -> the SQL of the version (migrations) -> switch -> health check;
-# if the new version does not answer, the old one is put back. The end says SUKSES or GABIM.
+# if the new version does not answer, the old one and the database of the backup are put back. The end says SUKSES or GABIM.
 param([string]$Zip = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -20,7 +20,9 @@ try { Start-Transcript -Path (Join-Path $script:Root 'Updater.log') -Append | Ou
 try {
   if (-not (Is-Admin) -and -not $env:HRSYSTEM_ROOT) { throw 'Hape update.bat si Administrator.' }  # a test root (HRSYSTEM_ROOT) cannot touch the real install
   $installed = Get-InstalledVersion
-  $installedVersion = $installed -replace '-b\d+$', ''   # a rebuild of the same version is installed as <version>-b2, -b3 ...
+  # A rebuild of the same version is installed as <version>-b2, -b3 ...; an install named by a number of before the 2026-12-21 renumbering
+  # counts as its new number (Get-ProductVersion). The folder name ($installed) stays as it is.
+  $installedVersion = Get-ProductVersion $installed
   if (-not $installed) { throw "HRSystem nuk eshte instaluar ne $($script:Root) (mungon current.txt)." }
   $cfg = Use-HrEnv
   $port = [int]$cfg['PORT']
@@ -48,7 +50,10 @@ try {
     $markFile = Join-Path (Join-Path $script:Releases $installed) '.asset'
     $sameBuild = (Test-Path $markFile) -and ((Get-Content $markFile -Raw).Trim() -eq $assetMark)
     $newer = (Compare-Version $latest $installedVersion) -gt 0
-    if (-not $newer -and ((Compare-Version $latest $installedVersion) -lt 0 -or $sameBuild)) {
+    # The very zip that is installed is never installed again (e.g. an old 2.3.5 install while GitHub still names that Release v2.3.5).
+    # An install on an old number (2.3.5 counted as 2.0.9) already has that code: another build of the same number is not installed again.
+    $oldNumber = ($installedVersion -ne ($installed -replace '-b\d+$', ''))
+    if ($sameBuild -or (-not $newer -and ($oldNumber -or (Compare-Version $latest $installedVersion) -lt 0))) {
       Show-Result $true "Ke versionin me te ri ($installed). Nuk ka cfare te perditesohet."
       try { Stop-Transcript | Out-Null } catch { }
       exit 0
@@ -119,10 +124,12 @@ try {
 
   Banner 'SQL i versionit (migrimet)'
   Push-Location $releaseDir
+  # A warning of node on stderr must not become an error under 'Stop': only the exit code tells whether the migrations ran.
+  $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   try {
     $lines = & $node 'server/core/migrate-cli.mjs' 2>&1
     $code = $LASTEXITCODE
-  } finally { Pop-Location }
+  } finally { $ErrorActionPreference = $prevEap; Pop-Location }
   $lines | ForEach-Object { Write-Host "  $_" }
   if ($code -ne 0) {
     Show-Result $false "SQL-i i versionit $newVersion deshtoi. Asgje nuk u ndryshua te aplikacioni (versioni $installed vazhdon). Backup: $backup"
@@ -134,7 +141,8 @@ try {
   Banner 'Ndrrimi i versionit'
   Set-Content -Path $script:CurrentFile -Value $newName -NoNewline
   Restart-HrApp
-  if (Wait-Health $port 60) {
+  # Up to 3 minutes, as the setup: the first start of a new version on a slow PC can take longer than one.
+  if (Wait-Health $port 180) {
     Get-ChildItem $script:Releases -Directory | Where-Object { $_.Name -ne $newName -and $_.Name -ne $installed } |
       Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     Show-Result $true "HRSystem u perditesua nga $installed ne $newVersion."
@@ -143,9 +151,14 @@ try {
   }
   Warn "Versioni $newVersion nuk u pergjigj. Po kthehet versioni $installed..."
   Set-Content -Path $script:CurrentFile -Value $installed -NoNewline
+  # The migrations of the new version have already changed the database: the old version gets the database of the backup back.
+  Banner 'Rikthimi i databazes'
+  $restoreError = Restore-Database $backup
+  if ($restoreError) { Warn "Databaza NUK u rikthye ($restoreError). Backup-i eshte ketu: $backup" } else { Ok "Databaza u rikthye nga backup-i: $backup" }
   Restart-HrApp
-  $back = Wait-Health $port 60
-  Show-Result $false ("Versioni $newVersion nuk u pergjigj" + $(if ($back) { "; u kthye versioni $installed." } else { "; edhe versioni $installed nuk pergjigjet: shiko HRSystem-Server.log." }) + " Backup: $backup")
+  $back = Wait-Health $port 180
+  $dbText = if ($restoreError) { " Databaza NUK u rikthye ($restoreError): rikthe vete backup-in $backup (Dashboard ose sql-import.bat)." } else { " Databaza u rikthye nga backup-i $backup." }
+  Show-Result $false ("Versioni $newVersion nuk u pergjigj" + $(if ($back) { "; u kthye versioni $installed." } else { "; edhe versioni $installed nuk pergjigjet: shiko HRSystem-Server.log." }) + $dbText)
   try { Stop-Transcript | Out-Null } catch { }
   exit 1
 }
@@ -154,4 +167,8 @@ catch {
   Write-Host "Log: $(Join-Path $script:Root 'Updater.log')" -ForegroundColor Yellow
   try { Stop-Transcript | Out-Null } catch { }
   exit 1
+}
+finally {
+  # the downloaded zip (in <install>\tmp) never stays behind, whatever the result (an exit inside try still runs this block)
+  if ($tempZip) { Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue }
 }

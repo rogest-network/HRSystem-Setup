@@ -153,7 +153,22 @@ $null = Add-Label $pages[1] 'Programi i Cloudflare (cloudflared). Tuneli i HRSys
 $null = Add-Label $pages[1] 'Keep: Node.js + MySQL' 0 226 270 30 $fBig
 $btnPrgYes = Add-Button $pages[1] 'Po' 280 220 100 38
 $btnPrgNo = Add-Button $pages[1] 'Jo' 386 220 100 38
-$null = Add-Label $pages[1] 'Po: programet mbeten. Jo: çinstalohen (MySQL mbetet vetëm nëse e përdor një program tjetër).' 0 262 490 40 $fS $cMuted
+$lblPrgNote = Add-Label $pages[1] 'Po: programet mbeten. Jo: çinstalohen (MySQL mbetet vetëm nëse e përdor një program tjetër).' 0 262 490 40 $fS $cMuted
+# Only a program installed OUTSIDE the installation folder can be kept (an installed Windows program). Node.js, MySQL and cloudflared that
+# the setup put into <folder>\nodejs, \mysql, \cloudflared are part of the folder and are removed with it: then "Po" is not offered.
+$prodNames = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -and $_.PSChildName -match '^\{[0-9A-Fa-f-]+\}$' } | ForEach-Object { [string]$_.DisplayName })
+$canKeepPrograms = (($prodNames -contains 'Node.js') -or [bool]@($prodNames | Where-Object { $_ -match '^MySQL Server \d' }).Count)
+$canKeepTunnel = ($prodNames -contains 'cloudflared')
+$inRootList = @()
+if ($root) {
+    if (Test-Path -LiteralPath (Join-Path $root 'nodejs\node.exe')) { $inRootList += 'Node.js' }
+    if (Test-Path -LiteralPath (Join-Path $root 'mysql\bin\mysqld.exe')) { $inRootList += 'MySQL' }
+    if (Test-Path -LiteralPath (Join-Path $root 'cloudflared\cloudflared.exe')) { $inRootList += 'cloudflared' }
+}
+if ($inRootList.Count) { $lblPrgNote.Text = 'Brenda dosjes së instalimit, hiqen bashkë me të: ' + ($inRootList -join ', ') + '.' + $(if ($canKeepPrograms) { ' Po: mbeten vetëm ato të instaluara jashtë saj.' } else { '' }) }
+if (-not $canKeepPrograms) { $btnPrgYes.Enabled = $false }
+if (-not $canKeepTunnel) { $btnTunYes.Enabled = $false }
 function Set-Pair($yes, $no, [bool]$on) {
     foreach ($pair in @(@($yes, $on, $cOk), @($no, (-not $on), $cAccent))) {
         $b = $pair[0]
@@ -161,8 +176,8 @@ function Set-Pair($yes, $no, [bool]$on) {
         else { $b.BackColor = $cWhite; $b.ForeColor = $cText; $b.FlatAppearance.BorderSize = 1; $b.FlatAppearance.BorderColor = $cLine }
     }
 }
-function Set-KeepTunnel([bool]$on) { $S.KeepTunnel = $on; Set-Pair $btnTunYes $btnTunNo $on }
-function Set-KeepPrograms([bool]$on) { $S.KeepPrograms = $on; Set-Pair $btnPrgYes $btnPrgNo $on }
+function Set-KeepTunnel([bool]$on) { $on = ($on -and $canKeepTunnel); $S.KeepTunnel = $on; Set-Pair $btnTunYes $btnTunNo $on }
+function Set-KeepPrograms([bool]$on) { $on = ($on -and $canKeepPrograms); $S.KeepPrograms = $on; Set-Pair $btnPrgYes $btnPrgNo $on }
 $btnTunYes.Add_Click({ Set-KeepTunnel $true }); $btnTunNo.Add_Click({ Set-KeepTunnel $false })
 $btnPrgYes.Add_Click({ Set-KeepPrograms $true }); $btnPrgNo.Add_Click({ Set-KeepPrograms $false })
 function Set-Keep([bool]$keep) {
@@ -271,8 +286,8 @@ function Update-Summary {
         @('Instalimi', $root),
         @('Të dhënat', $dataRoot),
         @('Databaza', $(if ($S.Keep) { 'ruhet në Desktop (eksport + çelësat)' } else { 'fshihet, nuk ruhet asgjë' })),
-        @('Cloudflared', $(if ($S.KeepTunnel) { 'mbahet (tuneli hiqet)' } else { 'çinstalohet (bashkë me tunelin)' })),
-        @('Node.js + MySQL', $(if ($S.KeepPrograms) { 'mbahen' } else { 'çinstalohen' }))
+        @('Cloudflared', $(if ($S.KeepTunnel) { 'mbahet (tuneli hiqet)' } elseif ($inRootList -contains 'cloudflared') { 'hiqet bashkë me dosjen (dhe tuneli)' } else { 'çinstalohet (bashkë me tunelin)' })),
+        @('Node.js + MySQL', $(if ($S.KeepPrograms) { 'mbahen ato jashtë dosjes' + $(if (@($inRootList | Where-Object { $_ -ne 'cloudflared' }).Count) { '; ato brenda saj hiqen' } else { '' }) } elseif (@($inRootList | Where-Object { $_ -ne 'cloudflared' }).Count) { 'hiqen (bashkë me dosjen ose çinstalohen)' } else { 'çinstalohen' }))
     )
     for ($i = 0; $i -lt 5; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
     $summaryRows[2][1].ForeColor = $(if ($S.Keep) { $cOk } else { $cBad })

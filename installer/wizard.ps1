@@ -210,14 +210,17 @@ for ($i = 0; $i -lt $info0.Count; $i++) {
     $null = Add-Label $pages[0] $info0[$i] 26 (66 + $i * 28) 460 24
 }
 $verText = if ($appVersion) { 'Versioni: ' + $appVersion } else { '' }
-# The program: the key on the USB stick (one fine-grained key for all repositories) lists the HRSystem programs it reaches and the owner
-# picks one. No token field (owner, 2026-12-20): the key is never typed here.
+# The program: one repo for every company (2026-12-21), the constant $script:ProductRepo of hr-common.ps1, read with the key on the USB stick.
+# No list and no choice: the window only checks that the key reaches it and shows the newest version.
+$productRepo = ''
+$commonFile = Join-Path $here 'hr-common.ps1'
+if (Test-Path $commonFile) {
+    $pm = [regex]::Match([IO.File]::ReadAllText($commonFile), "(?m)^\`$script:ProductRepo\s*=\s*'([^']+)'")
+    if ($pm.Success) { $productRepo = $pm.Groups[1].Value }
+}
 $null = Add-Label $pages[0] 'Programi' 0 164 300 20 $fB
-$cmbRepo = New-Object System.Windows.Forms.ComboBox
-$cmbRepo.Location = New-Object System.Drawing.Point(0, 188); $cmbRepo.Size = New-Object System.Drawing.Size(490, 28); $cmbRepo.DropDownStyle = 'DropDownList'; $cmbRepo.Font = $fN
-$cmbRepo.DisplayMember = 'Text'; Set-NiceCombo $cmbRepo
-$pages[0].Controls.Add($cmbRepo)
-$lblRepo = Add-Label $pages[0] 'Po kërkohen programet...' 0 222 490 36 $fS $cMuted
+$lblProgram = Add-Label $pages[0] 'HRSystem' 0 188 490 24 $fN
+$lblRepo = Add-Label $pages[0] 'Po kontrollohet çelësi...' 0 222 490 36 $fS $cMuted
 # The key can also be typed (owner, 2026-12-21): when the stick's key does not arrive, paste it here and press Lidhu.
 $null = Add-Label $pages[0] 'Çelësi' 0 270 60 24
 $txtKey = Add-Input $pages[0] 64 262 316 $true
@@ -226,25 +229,13 @@ $btnKey.Add_Click({ [void](Connect-Repos) })
 $txtKey.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Connect-Repos) } })
 $null = Add-Label $pages[0] $verText 0 326 490 24 $fS $cMuted
 
-# The HRSystem repositories a token reaches, each with at least one version Release (never the Dashboard / Setup repos); the Template last.
-function Get-RepoChoices([string]$Token) {
+# The newest version tag of the program repo the key reads ('' when the repo has no version Release). Throws when GitHub refuses the key.
+function Get-ProgramVersion([string]$Token) {
     $h = @{ Authorization = "Bearer $Token"; 'User-Agent' = 'hrsystem-setup'; Accept = 'application/vnd.github+json' }
     # (Windows PowerShell 5.1 hands a JSON array over as ONE object: the ForEach-Object below unrolls it)
-    $repos = @((Invoke-RestMethod -Uri 'https://api.github.com/user/repos?per_page=100&sort=updated' -Headers $h -TimeoutSec 20) | ForEach-Object { $_ })
-    $names = @($repos | ForEach-Object { [string]$_.full_name } | Where-Object { $_ -match '/HRSystem-' -and $_ -notmatch '-(Dashboard|Setup)$' })
-    $names = @($names | Where-Object { $_ -notmatch '-Template$' }) + @($names | Where-Object { $_ -match '-Template$' })
-    $out = @()
-    foreach ($n in $names) {
-        try {
-            $rel = @((Invoke-RestMethod -Uri "https://api.github.com/repos/$n/releases?per_page=5" -Headers $h -TimeoutSec 20) | ForEach-Object { $_ })
-            $ver = $rel | Where-Object { -not $_.draft -and $_.tag_name -match '^[vV]\d+\.\d+\.\d+$' } | Select-Object -First 1
-            if (-not $ver) { continue }
-            $short = $n.Split('/')[1]
-            $label = if ($short -match '-Template$') { "$short (versioni bazë)" } else { $short }
-            $out += [pscustomobject]@{ Repo = $n; Text = ($label + '   ·   ' + $ver.tag_name) }
-        } catch { }
-    }
-    return $out
+    $rel = @((Invoke-RestMethod -Uri "https://api.github.com/repos/$productRepo/releases?per_page=10" -Headers $h -TimeoutSec 20) | ForEach-Object { $_ })
+    $ver = $rel | Where-Object { $_ -and -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^[vV]\d+\.\d+\.\d+$' } | Select-Object -First 1
+    if ($ver) { return [string]$ver.tag_name } else { return '' }
 }
 # The key from the USB stick, else github-token.txt next to Install.bat, else the signed-in GitHub CLI (never shown or stored by the window).
 function Get-SetupToken {
@@ -255,9 +246,13 @@ function Get-SetupToken {
     # The stick's setup also leaves the key encrypted for this Windows user (DPAPI): the Administrator restart of Install.bat drops the environment.
     $dat = Join-Path $env:APPDATA 'HRSystem\setup-token.dat'
     if (Test-Path $dat) { try { Add-Type -AssemblyName System.Security; $t = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String((Get-Content $dat -Raw).Trim()), $null, 'CurrentUser')); if ($t) { return $t.Trim() } } catch { } }
-    # The stick itself (owner, 2026-12-21: the window finds the key alone): <drive>:\HRS-Setup\setup-token.txt or <drive>:\setup-token.txt on any drive.
-    foreach ($d in [IO.DriveInfo]::GetDrives()) {
-        if (-not $d.IsReady) { continue }
+    # The stick itself (owner, 2026-12-21: the window finds the key alone): <drive>:\HRS-Setup\setup-token.txt or <drive>:\setup-token.txt, first on
+    # the drive the setup was started from, then on removable drives (USB). Never on another fixed disk of this PC.
+    $startDrive = ''
+    try { $startDrive = [IO.Path]::GetPathRoot($here).TrimEnd('\').ToUpper() } catch { }
+    $drives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and (($_.Name.TrimEnd('\').ToUpper() -eq $startDrive) -or $_.DriveType -eq 'Removable') } |
+        Sort-Object { if ($_.Name.TrimEnd('\').ToUpper() -eq $startDrive) { 0 } else { 1 } })
+    foreach ($d in $drives) {
         foreach ($rel in 'HRS-Setup\setup-token.txt', 'setup-token.txt') {
             $p = Join-Path $d.RootDirectory.FullName $rel
             if (Test-Path $p) { $t = (Get-Content $p | Where-Object { $_.Trim() } | Select-Object -First 1); if ($t) { return ([string]$t).Trim() } }
@@ -270,28 +265,27 @@ function Get-SetupToken {
     return ''
 }
 function Connect-Repos([bool]$Quiet = $false) {
+    $S.Repo = ''; $S.RepoText = ''; $lblProgram.Text = 'HRSystem'
+    if (-not $productRepo) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Setup-i është i paplotë (mungon hr-common.ps1). Shkarkojeni sërish.'; return $false }
     $token = Get-SetupToken
     if (-not $token) { if (-not $Quiet) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Mungon çelësi: shkruajeni te fusha Çelësi dhe shtypni Lidhu.' }; return $false }
     $form.Cursor = 'WaitCursor'; $lblRepo.ForeColor = $cMuted; $lblRepo.Text = 'Po lidhet me GitHub...'; $form.Refresh()
     try {
-        $list = @(Get-RepoChoices $token)
-        $cmbRepo.Items.Clear()
-        foreach ($item in $list) { [void]$cmbRepo.Items.Add($item) }
-        if ($list.Count) {
-            $cmbRepo.SelectedIndex = -1   # nothing chosen by default (owner, 2026-12-20)
-            $lblRepo.ForeColor = $cOk; $lblRepo.Text = "U gjetën $($list.Count) programe. Zgjidhni atë që do të instalohet."
+        $tag = Get-ProgramVersion $token
+        if ($tag) {
+            $S.Repo = $productRepo; $S.RepoText = 'HRSystem   ·   ' + $tag
+            $lblProgram.Text = $S.RepoText
+            $lblRepo.ForeColor = $cOk; $lblRepo.Text = 'Çelësi u pranua. Do të instalohet versioni më i ri.'
             return $true
         }
-        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Çelësi nuk arrin asnjë program HRSystem me version.'
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Programi HRSystem nuk ka ende asnjë version për instalim.'
         return $false
     } catch {
-        $cmbRepo.Items.Clear()
-        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Çelësi nuk u pranua nga GitHub ose nuk ka internet.'
+        $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Çelësi nuk e lexon programin HRSystem, ose nuk ka internet. Kontrolloni çelësin dhe lidhjen.'
         return $false
     } finally { $form.Cursor = 'Default' }
 }
-# With the GitHub CLI signed in on this PC the list is filled at once (no token to type).
-# With the key on the USB stick (or the GitHub CLI signed in) the list is filled at once: Next, pick the program, Next.
+# With the key on the USB stick (or the GitHub CLI signed in) the check runs at once: Next, Next.
 $form.Add_Shown({ if (-not $Preview -and -not $SelfTest) { [void](Connect-Repos) } })
 
 # ------------------------------------------------------------------ page 1: where
@@ -754,9 +748,9 @@ function Show-Page([int]$i) {
     if ($i -eq 4) { Update-Summary }
 }
 function Update-Summary {
-    $f = $txtFolder.Text.Trim().TrimEnd('')
+    $f = $txtFolder.Text.Trim().TrimEnd('\')
     $rows = @(
-        @('Programi', $(if ($S.RepoText) { $S.RepoText } else { 'versioni bazë' })),
+        @('Programi', $(if ($S.RepoText) { $S.RepoText } else { 'HRSystem' })),
         @('Dosja e instalimit', $f),
         @('Të dhënat', ($f + 'Data')),
         @('Përdoruesi', $(if ($S.Existing) { 'ekziston tashmë (nuk ndryshon)' } elseif ($S.SqlFile) { 'vjen me databazën e importuar' } elseif ($S.Later) { 'do krijohet më vonë' } else { $S.User + '  (' + $S.Owner + ')' })),
@@ -774,10 +768,7 @@ Kjo dosje ka tashmë një instalim: do të përditësohet dhe të dhënat ruhen.
 }
 function Test-Page([int]$i) {
     if ($i -eq 0) {
-        if (-not $cmbRepo.Items.Count) { if (-not (Connect-Repos)) { return $false } }
-        if (-not $cmbRepo.SelectedItem) { $lblRepo.ForeColor = $cBad; $lblRepo.Text = 'Zgjidhni programin që do të instalohet.'; return $false }
-        $S.Repo = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Repo } else { '' }
-        $S.RepoText = if ($cmbRepo.SelectedItem) { [string]$cmbRepo.SelectedItem.Text } else { '' }
+        if (-not $S.Repo) { if (-not (Connect-Repos)) { return $false } }
         return $true
     }
     if ($i -eq 1) {
@@ -829,6 +820,9 @@ $form.Add_FormClosing({
 $script:Proc = $null; $script:LogPos = 0
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500
+# The installer's output goes through cmd.exe "> log" in a new hidden console: PowerShell writes it in that console's OEM code page (852, 437 ...,
+# the system locale's), not the ANSI one.
+$script:LogEncoding = try { [Text.Encoding]::GetEncoding((Get-WinSystemLocale).TextInfo.OEMCodePage) } catch { try { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } catch { [Console]::OutputEncoding } }
 function Read-LogTail {
     if (-not (Test-Path $log)) { return }
     try {
@@ -839,7 +833,7 @@ function Read-LogTail {
                 $buf = New-Object byte[] ($fs.Length - $script:LogPos)
                 $n = $fs.Read($buf, 0, $buf.Length)
                 $script:LogPos += $n
-                Add-LogText ([System.Text.Encoding]::Default.GetString($buf, 0, $n))
+                Add-LogText ($script:LogEncoding.GetString($buf, 0, $n))
             }
         } finally { $fs.Dispose() }
     } catch { }
@@ -852,9 +846,10 @@ function Start-Install {
     $psi.FileName = $env:ComSpec
     $psi.Arguments = '/d /s /c ""' + $powerShellExe + '" -NoProfile -ExecutionPolicy Bypass -File "' + $installerScript + '" > "' + $log + '" 2>&1"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    # The database is named automatically; the program is the repository chosen on the first page (HRSYSTEM_REPO), read with the token typed there
-    # (or the signed-in GitHub CLI, or github-token.txt next to Install.bat, which the installer reads itself).
-    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $S.Folder; HRSYSTEM_DATA = ($S.Folder + 'Data'); HRSYSTEM_MYSQL_ROOT_PASSWORD = $S.MysqlPw; HRSYSTEM_GITHUB_TOKEN = (Get-SetupToken); HRSYSTEM_REPO = $S.Repo }
+    # The database is named automatically; the program is the one program repo checked on the first page (HRSYSTEM_REPO), read with the key
+    # (the USB stick, the field there, the signed-in GitHub CLI, or github-token.txt next to Install.bat, which the installer reads itself).
+    # The legal company name of the business page goes to update.json "company" (HRSYSTEM_COMPANY; empty for an existing install).
+    $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $S.Folder; HRSYSTEM_DATA = ($S.Folder + 'Data'); HRSYSTEM_MYSQL_ROOT_PASSWORD = $S.MysqlPw; HRSYSTEM_GITHUB_TOKEN = (Get-SetupToken); HRSYSTEM_REPO = $S.Repo; HRSYSTEM_COMPANY = $S.Company }
     # Temporary files on the chosen disk, not on C: (owner, 2026-12-21: C: may be full; the downloads, unpacking and npm cache go there).
     $tmpDir = Join-Path $S.Folder 'tmp'; New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
     $vars.TEMP = $tmpDir; $vars.TMP = $tmpDir; $vars.npm_config_cache = (Join-Path $tmpDir 'npm-cache')
@@ -881,7 +876,7 @@ function Show-Result([bool]$ok, [string]$detail) {
         $btnDash.Enabled = [bool]$dashUrl; $btnKeys.Visible = $true; $btnApp.Visible = $true; $btnDash.Visible = $true
     } else {
         $title.Text = 'Instalimi nuk u krye'; $title.ForeColor = $cBad
-        $subtitle.Text = 'Të dhënat tuaja nuk u rrezikuan. Shihni arsyen më poshtë dhe provoni përsëri.'
+        $subtitle.Text = if ($S.UpdateNote) { 'Përditësimi nuk u krye. Më poshtë: çfarë ndodhi me versionin, me të dhënat dhe ku është backup-i.' } else { 'Të dhënat tuaja nuk u rrezikuan. Shihni arsyen më poshtë dhe provoni përsëri.' }
         $lblDone.Text = $detail
         $btnDash.Visible = $false; $btnApp.Visible = $false; $btnKeys.Visible = $false
     }
@@ -890,7 +885,7 @@ function Show-Result([bool]$ok, [string]$detail) {
 function Complete-Install {
     $code = $script:Proc.ExitCode
     Read-LogTail
-    $text = if (Test-Path $log) { Get-Content $log -Raw } else { '' }
+    $text = if (Test-Path $log) { try { [IO.File]::ReadAllText($log, $script:LogEncoding) } catch { Get-Content $log -Raw } } else { '' }
     if ($code -eq 0 -and $text -match '=== READY ===') {
         # The installer's last step says whether PHP + phpMyAdmin are ready: "DBTOOLS=READY|phpMyAdmin 5.2.3, PHP 8.3.36" or "DBTOOLS=LATER|<why>".
         $dbm = [regex]::Match($text, '(?m)^DBTOOLS=(READY|LATER)\|(.*?)\s*$')
@@ -912,7 +907,28 @@ function Complete-Install {
     $errLines = @($plain | Where-Object { $_ -match '^\s*GABIM' } | Select-Object -Last 3)
     if (-not $errLines.Count) { $errLines = @($plain | Where-Object { $_ -match '\bGABIM\b|\bERROR\b|\bError:|deshtoi|nuk u |mungon' } | Select-Object -Last 4) }
     if (-not $errLines.Count) { $errLines = @($plain | Where-Object { $_.Trim() } | Select-Object -Last 4) }
-    Show-Result $false (('Arsyeja:' + "`r`n" + ($errLines -join "`r`n")) + "`r`n`r`n" + 'Log-u i plotë: ' + $log)
+    # An update of an existing installation (the installer printed UPDATE=, BACKUP=, ROLLBACK=, ROLLBACK_DB=): say what happened to the version
+    # and to the data, and where the backup is, instead of a general "nothing was at risk".
+    $S.UpdateNote = ''
+    $upd = [regex]::Match($text, '(?m)^UPDATE=(.+?)\s*$')
+    if ($upd.Success) {
+        $prev = $upd.Groups[1].Value
+        $bk = [regex]::Match($text, '(?m)^BACKUP=(.+?)\s*$')
+        $rb = [regex]::Match($text, '(?m)^ROLLBACK=(OK|FAIL)\|')
+        $rbDb = [regex]::Match($text, '(?m)^ROLLBACK_DB=(OK|FAIL)\|')
+        $notes = @()
+        if (-not $bk.Success) { $notes += 'Backup-i i databazës nuk u bë, prandaj asgjë nuk u ndryshua: versioni ' + $prev + ' vazhdon si më parë.' }
+        elseif (-not $rb.Success) { $notes += 'Aplikacioni nuk u ndërrua: versioni ' + $prev + ' vazhdon. Nëse SQL-i i versionit të ri u ndal në mes, databaza mund të jetë ndryshuar pjesërisht.' }
+        else {
+            $notes += $(if ($rb.Groups[1].Value -eq 'OK') { 'Versioni i ri nuk u nis: u kthye versioni ' + $prev + '.' } else { 'Versioni i ri nuk u nis dhe as versioni ' + $prev + ' nuk po përgjigjet: shihni HRSystem-Server.log.' })
+            if ($rbDb.Success) { $notes += $(if ($rbDb.Groups[1].Value -eq 'OK') { 'Databaza u rikthye nga backup-i.' } else { 'Databaza NUK u rikthye: rikthejeni vetë backup-in (Dashboard-i ose sql-import.bat).' }) }
+        }
+        if ($bk.Success) { $notes += 'Backup-i i databazës para ndryshimit: ' + $bk.Groups[1].Value }
+        $S.UpdateNote = $notes -join "`r`n"
+    }
+    $detail = 'Arsyeja:' + "`r`n" + ($errLines -join "`r`n")
+    if ($S.UpdateNote) { $detail = $S.UpdateNote + "`r`n`r`n" + $detail }
+    Show-Result $false ($detail + "`r`n`r`n" + 'Log-u i plotë: ' + $log)
 }
 $timer.Add_Tick({
     Read-LogTail

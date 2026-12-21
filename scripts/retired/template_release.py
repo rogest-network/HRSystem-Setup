@@ -193,26 +193,36 @@ def main():
             return
         if changes:
             sha = run('git', 'rev-parse', '--short', 'origin/main', cwd=STUDIO)
-            msg = f'HRSystem template {version} (clean build: final DatabaseSchema.sql, no migration history)\n\nFrom Regina main {sha} (V{version}).\n\n{CO_AUTHOR}'
+            msg = f'HRSystem template {version} (clean build: final DatabaseSchema.sql, no migration history)\n\nFrom source main {sha} (V{version}).\n\n{CO_AUTHOR}'
             run('git', 'commit', '-q', '-m', msg, cwd=repo)
             run('git', 'push', '-q', 'origin', 'HEAD:main', cwd=repo)
             print('pushed to', TEMPLATE)
         if files_only:
             print('files only: the Release stays as it is')
             return
-        # ONE Release only (owner, 2026-10-24): every Release and tag of the Template repo is deleted, then v{version} is created with the new zip.
+        # ONE Release only (owner, 2026-10-24). The new Release is made FIRST and the others are deleted only after it exists, so a failed step
+        # never leaves the Template without a Release (installs without a token take its newest Release).
         tag = f'v{version}'
-        releases = run('gh', 'release', 'list', '-R', TEMPLATE, '--limit', '200', '--json', 'tagName', '--jq', '.[].tagName', check=False).split()
-        for name in releases:
-            run('gh', 'release', 'delete', name, '-R', TEMPLATE, '--cleanup-tag', '--yes')
-        for name in run('gh', 'api', f'repos/{TEMPLATE}/tags', '--paginate', '--jq', '.[].name', check=False).split():
-            run('gh', 'api', '-X', 'DELETE', f'repos/{TEMPLATE}/git/refs/tags/{name}', check=False)
         notes = os.path.join(work, 'notes.txt')
         open(notes, 'w', encoding='utf-8').write("- Build i pastër për klientë të rinj: databaza e plotë e rregulluar (DatabaseSchema.sql), pa histori migrimesh.\n"
-                                                  f"- Njëlloj si versioni V{version} i Regina-s për kodin e programit.\n"
+                                                  f"- Kodi i programit është ai i versionit V{version}.\n"
                                                   "- Ky është i vetmi release i Template-it: çdo version i ri e zëvendëson.\n")
-        run('gh', 'release', 'create', tag, zip_path, '-R', TEMPLATE, '--target', 'main', '--title', f'V{version}','--notes-file', notes)
-        print(f'Release {tag} created in {TEMPLATE} (the only one): code of Regina V{version}.')
+        releases = run('gh', 'release', 'list', '-R', TEMPLATE, '--limit', '200', '--json', 'tagName', '--jq', '.[].tagName', check=False).split()
+        if tag in releases:
+            # The same number again (a B build): the zip is replaced in place, the tag is moved to the new main commit.
+            run('gh', 'release', 'upload', tag, zip_path, '-R', TEMPLATE, '--clobber')
+            run('gh', 'release', 'edit', tag, '-R', TEMPLATE, '--title', f'V{version}', '--notes-file', notes)
+            head = run('git', 'rev-parse', 'HEAD', cwd=repo).strip()
+            run('gh', 'api', '-X', 'PATCH', f'repos/{TEMPLATE}/git/refs/tags/{tag}', '-f', f'sha={head}', '-F', 'force=true')
+        else:
+            run('gh', 'release', 'create', tag, zip_path, '-R', TEMPLATE, '--target', 'main', '--title', f'V{version}', '--notes-file', notes)
+        for name in releases:
+            if name != tag:
+                run('gh', 'release', 'delete', name, '-R', TEMPLATE, '--cleanup-tag', '--yes')
+        for name in run('gh', 'api', f'repos/{TEMPLATE}/tags', '--paginate', '--jq', '.[].name', check=False).split():
+            if name != tag:
+                run('gh', 'api', '-X', 'DELETE', f'repos/{TEMPLATE}/git/refs/tags/{name}', check=False)
+        print(f'Release {tag} ready in {TEMPLATE} (the only one): code of V{version}.')
     finally:
         def force(fn, path, exc):
             os.chmod(path, 0o700)

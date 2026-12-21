@@ -3,24 +3,41 @@
 One setup, one updater, one SQL importer. They live in `installer/` and `scripts/pack.py` puts them in the root of
 `HRSystemV<x>-Setup.zip` (the scripts + `client.json`). The setup holds no program: the app is downloaded from GitHub at install time.
 
-## Repo-driven
-Versions live on GitHub, one repository per client. `update.json` in the install folder names the repo and the channel
-(`stable` = the newest Release that is not a pre-release; `test` = also pre-releases). The app zip of a version (`HRSystem-<x>.zip`) is a Release
-asset of that repo. A new client is made with `scripts/new_client.py <Client>` (a repo made from the base program, its first Release and a Setup zip
-whose `client.json` names that repo). A Release re-published under the same number is installed as `<version>-b2`, `-b3` ... (marker `.asset` in
-the release folder).
+## Repo-driven: one program repo
+Since 2026-12-21 every company installs and updates the same program from ONE repository, **`rogest-network/HRSystem-APP`** (the constant
+`$script:ProductRepo` in `hr-common.ps1`). Its Releases carry the migrations and every Release is kept. There is no repository per company and no
+base-program (Template) repository any more:
+- a **new feature** = one Release in `rogest-network/HRSystem-APP`; every installation takes it through its dashboard or `update.bat`;
+- a **new client** = the Setup from the USB stick plus the company name (asked on the business page of the setup window). No repository is made;
+- what differs per company (logo, names, stores, modules, hours) lives in that company's own database.
 
-**Choosing the program (since 2026-12-07):** the first page of the setup window has a GitHub token field, a **Lidhu** button and a
-**Programi** list. One token of the account is enough (a classic token with `repo` read, or the signed-in GitHub CLI, which fills the list by
-itself): `Get-RepoChoices` lists every `HRSystem-*` repository the token reaches that has a `vX.Y.Z` Release (never Dashboard or Setup), the
-client repos first and the Template last as "versioni bazë". The chosen repo goes to the installer as `HRSYSTEM_REPO` and is saved to
-`update.json`; no fine-grained token per repository is needed. With no token the base program is installed as before.
+`update.json` in the install folder: `{ "repo": "rogest-network/HRSystem-APP", "channel": "stable", "locked": true, "company": "<company name>" }`
+(`stable` = the newest Release that is not a pre-release; `test` = also pre-releases; `company` = the name the dashboard shows for the
+installation). The app zip of a version (`HRSystem-<x>.zip`) is a Release asset. A Release re-published under the same number is installed as
+`<version>-b2`, `-b3` ... (marker `.asset` in the release folder: `<asset id>:<updated_at>`). Other keys of `update.json` (e.g. ones the dashboard
+writes) are kept on every write; the file is written as pure ASCII (a non-ASCII letter of a company name as a `\u` escape).
 
-At install time `installer.ps1` downloads the newest Release of the **client's repo** when a token is available (`HRSYSTEM_GITHUB_TOKEN` from the
-USB bootstrap, `github-token.txt` next to `Install.bat`, or a signed-in `gh`; the repo is found from the token), otherwise of the **base program
-repo**. The repository is never fixed in the setup: `Find-Repo` in `wizard.ps1` and `Find-RepoFromToken` in `hr-common.ps1` try the client's own
-`HRSystem-*` repos first, then the base program, then others (never the Dashboard repo); the first one that has a Release wins. The updater
-(`update.bat`) does the same on every run and saves the repo to `update.json`.
+**The program on the first page of the setup window:** no list and no choice. The window reads the key (the USB stick's `setup-token.txt`, the
+**Çelësi** field with **Lidhu**, `github-token.txt` next to `Install.bat`, or a signed-in GitHub CLI), checks that it reads
+`rogest-network/HRSystem-APP` and shows **Programi: HRSystem · v<x>** (the newest version Release). When the key cannot read it, or there is no
+internet, the page says so in Albanian and **Vazhdo** stays on the page. The repo goes to the installer as `HRSYSTEM_REPO`, the company name of
+the business page (the legal name, else the short name) as `HRSYSTEM_COMPANY`; both are saved to `update.json` (locked).
+
+At install time `installer.ps1` downloads the newest Release of `rogest-network/HRSystem-APP` with the key (`HRSYSTEM_GITHUB_TOKEN` from the setup
+window or the USB bootstrap, `github-token.txt` next to `Install.bat`, or a signed-in `gh`). An old `client.json` that names a repo is still
+honoured.
+
+**Installations made before the one program repo** (`update.json` naming an old per-company repo `HRSystem-<name>` or the Template repo, any owner,
+any case): on every run `Resolve-UpdateRepo` (`update.bat`, the installer) first asks `rogest-network/HRSystem-APP` with the PC's key. Only when it
+answers and has a `vX.Y.Z` Release is `update.json` rewritten: `repo` = `rogest-network/HRSystem-APP`, `locked` = true, `company` = the old name
+without `HRSystem-` (unless one is already set), `movedFrom` = the old repo; the other keys stay. Otherwise nothing changes (the old name keeps
+working through GitHub's redirect while it exists).
+
+**Version numbers renumbered on 2026-12-21:** the Releases 2.1.1, 2.3.0 ... 2.3.5 became 2.0.3, 2.0.4 ... 2.0.9 and the old 2.1.0 became 2.0.2.
+An installation still named by its old number (`current.txt`, `-bN` suffix too) counts as the new number when the updater compares it with GitHub
+(`Get-ProductVersion` in `hr-common.ps1`): 2.1.1 = 2.0.3, 2.3.0 = 2.0.4, 2.3.1 = 2.0.5, 2.3.2 = 2.0.6, 2.3.3 = 2.0.7, 2.3.4 = 2.0.8, 2.3.5 = 2.0.9;
+2.1.0 = 2.0.2 only when its `releases\<name>\.asset` starts with the asset id of the old 2.1.0 zip (a new 2.1.0 stays 2.1.0). The folder names
+never change. The updater never installs the very zip that is already installed (same `.asset` marker), whatever its number.
 
 **The dashboard is installed from its own public repo:** `installer.ps1` downloads
 `https://github.com/rogest-network/HRSystem-Dashboard/archive/refs/heads/main.zip`, unpacks it and copies it to `<install>\manager`, so a fresh
@@ -29,13 +46,13 @@ install always has the newest dashboard. Only when that is unreachable (no inter
 ## The setup window
 `Install.bat` opens `files/wizard.ps1`, a WinForms "Next, Next" window (no console). It asks only what a person must decide: the **folder**, the
 **first owner** (user, name, password) and the **business** (name, short name, company name, login title, description, logo, icon). It does not ask
-for the database name or the Cloudflare token: the database is named and made automatically. The GitHub token and the program (repository) are
-optional on the first page (see "Choosing the program"); a token put into the zip (`github-token.txt`) is still read by the installer itself.
+for the database name or the Cloudflare token: the database is named and made automatically. The program is always `rogest-network/HRSystem-APP`
+(see "Repo-driven: one program repo"); a key put into the zip (`github-token.txt`) is still read by the installer itself.
 
 Pages: Welcome, Location (drive list with free space, folder, data folder = `<folder>Data`; blocks Windows / Program Files / Users, needs 3 GB,
 warns about USB / external disks and refuses a second location when the `HRSystem` task already points elsewhere), User, Business, Summary,
 Progress (from the `=== step ===` lines of the installer), Done (dashboard, app, keys, log; "Provo përsëri" on failure). It runs `installer.ps1`
-hidden with `HRSYSTEM_AUTO=1` and `HRSYSTEM_ROOT / DATA / DBNAME / REPO / CHANNEL / GITHUB_TOKEN [/ MYSQL_ROOT_PASSWORD]`: no question is asked
+hidden with `HRSYSTEM_AUTO=1` and `HRSYSTEM_ROOT / DATA / DBNAME / REPO / COMPANY / CHANNEL / GITHUB_TOKEN [/ MYSQL_ROOT_PASSWORD]`: no question is asked
 in a console or a dialog. An existing MySQL with an unknown root password ends with `MYSQL_ROOT_PASSWORD_NEEDED`: the window asks for it and runs
 again. `hr-common.ps1` and `uninstall.ps1` take the installation folder from where they sit (next to `current.txt`).
 
@@ -54,7 +71,8 @@ server, the page reads it, removes it from the address bar and hides the token f
 `HRS-Setup.zip` (built with `python scripts/pack.py --bootstrap`) is one small file that never changes. Its `Install.bat` runs `bootstrap.ps1`,
 which downloads the newest setup zip from the Releases of this repo, unpacks it to `%LOCALAPPDATA%\HRSystem-Setup\<tag>` (only the newest is kept;
 unchanged = no new download) and opens its `Install.bat`. Offline or a wrong token: it offers the last unpacked copy. A read-only token can be
-built into the zip (`setup-token.txt`) or asked once per Windows user (kept with DPAPI).
+built into the zip (`setup-token.txt`) or asked once per Windows user (kept with DPAPI). The setup window looks for `setup-token.txt`
+(`<drive>:\HRS-Setup\` or the drive root) first on the drive it was started from, then on removable drives; never on other fixed disks.
 
 ## What the zip shows
 Only three files: **Install.bat**, **Uninstall.bat** and **Dashboard.bat** (everything else is in the `files` folder). At the end the install
@@ -65,9 +83,9 @@ file of its own (`Uninstall.bat`, in the install folder too) so it works even wh
 
 | File | What it does |
 |---|---|
-| `Install.bat` | Installs Node.js, the Microsoft Visual C++ runtime and MySQL 8.4 when they are missing (winget), makes the database, installs the app, starts it with Windows, installs the dashboard and, as its last step, waits until the dashboard has PHP + phpMyAdmin ready (section "Database tools"). Running it again is safe and is how a tunnel or a token is added later. |
+| `Install.bat` | Installs Node.js, the Microsoft Visual C++ runtime and MySQL 8.4 when they are missing (winget), makes the database, installs the app, starts it with Windows, installs the dashboard and, as its last step, waits until the dashboard has PHP + phpMyAdmin ready (section "Database tools"). Running it again is safe and is how a tunnel or a token is added later (see "Install.bat over an existing installation"). |
 | `update.bat` | Fetches the newest GitHub Release and installs it. `update.bat check` only says if there is a newer one; `update.bat <zip>` installs a local `HRSystem-<x>.zip`. |
-| `sql-import.bat` | Runs one `.sql` file on the database (a window chooses it, or `sql-import.bat file.sql`), after a backup. |
+| `sql-import.bat` | Runs one `.sql` file on the database (a window chooses it, or `sql-import.bat file.sql`), after a backup. A whole-database export (header `-- MySQL dump`, `-- MariaDB dump` or `-- phpMyAdmin SQL Dump` in its first lines) replaces the database after a PO: the tables are dropped, the export is loaded, missing migrations run; if loading fails the backup is loaded back by itself. Any other file (e.g. a one-time SQL with `CREATE TABLE IF NOT EXISTS`) only runs, nothing is dropped. |
 | `uninstall.bat` | Stops and removes the app (asks before deleting data). |
 
 All of them open as Administrator and end with **SUKSES** or **GABIM** (details in `Updater.log`, `Sql-Import.log`, `HRSystem-Install.log`).
@@ -80,9 +98,20 @@ All of them open as Administrator and end with **SUKSES** or **GABIM** (details 
 4. Unzips to `<install>\releases\<version>`, installs the packages (`npm ci` with the lockfile), builds, checks the built CSS.
 5. **The SQL of the version**: `node server/core/migrate-cli.mjs` against the installation's database; every migration it applies is shown. A
    failing migration stops everything before the switch: the installed version keeps running, the message says GABIM.
-6. Names the new release in `current.txt`, restarts the app and checks `/api/health`. If it does not answer, the old release is put back (the
-   migrations are additive and safe to run again; the backup is named in the message).
-7. Keeps the previous release and removes older ones.
+6. Names the new release in `current.txt`, restarts the app and checks `/api/health` (up to 3 minutes). If it does not answer, the old release
+   is put back and the database is restored from the backup of step 3 (every table dropped, the backup loaded with the installation's `mysql`
+   client); if that restore fails the message says plainly that the database was NOT restored and where the backup is.
+7. Keeps the previous release and removes older ones. The downloaded zip is always deleted.
+
+## `Install.bat` over an existing installation
+A finished installation (marker `install-complete.marker` and `current.txt`) is updated like `update.bat`: database backup first (its path is
+printed as `BACKUP=`), the release goes to a new folder (`<version>-b2` ... when that folder exists, so the running one is never touched),
+build, the migrations of the new version, then the switch in `current.txt` and the health check. If the new version does not become healthy,
+the old `current.txt` comes back, the database is restored from the backup when migrations already ran, and the old version is started again
+(`ROLLBACK=` / `ROLLBACK_DB=` lines); the setup window then says what happened and where the backup is. The secrets (`DB_PASSWORD`,
+`APP_SECRET`, `SETUP_TOKEN`) and `DB_PORT` come from `HRSystem-Keys.txt`, else from the existing `.env`: they are never replaced by new random
+ones. `SETUP_TOKEN` is not printed: it is in `HRSystem-Keys.txt`. The GitHub key and the MySQL root password the window passes are removed
+from the installer's environment as soon as they are read, before any npm or node process starts.
 
 ## On the computer
 `<install>\` (default `C:\HRSystem\`: releases, `current.txt`, `.env`, `HRSystem-Keys.txt`, the launcher `start-hrsystem.ps1`, the scripts, logs,
@@ -121,16 +150,18 @@ from this installation's `tools\` folder (never another PHP on the PC) so the fo
 - **Jo:** nothing is saved.
 - Then everything is removed: application and files, dashboard, tasks, launcher, node / cloudflared / php processes of the folder, database service
   and files (backups included), Cloudflare tunnel service, shortcuts, setup logs. cloudflared, Node.js and MySQL Server are uninstalled (silent MSI)
-  unless kept; MySQL Server stays anyway when another MySQL service uses it. The application folder goes about 30 s after the window ends. The uninstall stops the running application and the dashboard by itself.
+  unless kept; MySQL Server stays anyway when another MySQL service uses it. Only programs installed OUTSIDE the installation folder can be kept
+  ("Po" is offered only when such a program exists): Node.js, MySQL and cloudflared that the setup put into `<install>\nodejs`, `\mysql`,
+  `\cloudflared` go with the folder, and their Machine PATH entries are removed. The application folder goes about 30 s after the window ends. The uninstall stops the running application and the dashboard by itself.
 - `uninstall.ps1` is the engine (`HRSYSTEM_AUTO=1`, `HRSYSTEM_KEEP_DB=1|0`, `HRSYSTEM_KEEP_CLOUDFLARED=1|0`, `HRSYSTEM_KEEP_PROGRAMS=1|0` (no variable = programs kept), `HRSYSTEM_ROOT`, `HRSYSTEM_DATA`); `HRSYSTEM_SANDBOX=1` is for tests only
   (other task / service names, no shortcuts / tunnel, no admin needed). `uninstall-wizard.ps1 -Preview <folder>` draws every page into PNG files.
 
 After that a new install is clean, and the export can be imported (Dashboard: *Importo databazen*, or `sql-import.bat`).
 
 ## The GitHub token
-One token of the GitHub account that can read the client repositories (a classic token with `repo`, or a fine-grained one if preferred); the
-repository is chosen from the list in the setup window, so no per-repository token is needed. It is entered on the computer itself
-(`Install.bat`, the dashboard) and stored encrypted.
+One read-only key that can read `rogest-network/HRSystem-APP` (a fine-grained token with Contents: read, kept on the USB stick as
+`setup-token.txt`, or a classic token with `repo`). It is never typed into a file of this repo; on the computer it is stored encrypted
+(`github.token`, DPAPI) and used by `update.bat` and the dashboard.
 
 ## Testing
 The scripts parse without errors; `HRSYSTEM_ROOT` / `HRSYSTEM_DATA` point the updater and the uninstall engine at a sandbox (no Administrator

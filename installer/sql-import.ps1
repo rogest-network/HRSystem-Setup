@@ -1,9 +1,10 @@
 # HRSystem SQL importer (sql-import.bat): runs one .sql file on the database of this installation and says SUKSES or GABIM.
 #   sql-import.bat                 opens a window to choose the file
 #   sql-import.bat <skedari.sql>   runs that file
-# A database backup is made first. A file that is a whole database dump (it has CREATE TABLE, e.g. from phpMyAdmin) replaces the
-# database: after a PO the existing tables are dropped first, collations MySQL 8.4 does not know are replaced, CREATE DATABASE / USE lines are
-# skipped and the migrations the dump does not have yet are run at the end.
+# A database backup is made first. A file that is a whole database export (its header says so: mysqldump "-- MySQL dump" / "-- MariaDB dump",
+# phpMyAdmin "-- phpMyAdmin SQL Dump") replaces the database: after a PO the existing tables are dropped first, collations MySQL 8.4 does not
+# know are replaced, CREATE DATABASE / USE lines are skipped and the migrations the dump does not have yet are run at the end. If loading it
+# fails, the backup is loaded back by itself. Any other file (e.g. the one-time SQL of a version, CREATE TABLE IF NOT EXISTS ...) only runs.
 param([string]$File = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -23,6 +24,20 @@ function Invoke-MysqlFile([string]$Mysql, $Cfg, [string]$SqlFile) {
   } finally { $env:MYSQL_PWD = $old }
   $errors = if (Test-Path $errFile) { (Get-Content $errFile | Where-Object { $_ -notmatch 'Using a password on the command line' }) -join "`n" } else { '' }
   return @{ Code = $code; Errors = $errors }
+}
+
+# A whole-database export is known by the header its tool writes in the first lines, not by "CREATE TABLE" (the one-time SQL of a version
+# has CREATE TABLE IF NOT EXISTS and must never drop the tables).
+function Test-FullDump([string]$Path) {
+  $reader = New-Object System.IO.StreamReader($Path, [Text.Encoding]::UTF8, $true)
+  try {
+    for ($i = 0; $i -lt 30; $i++) {
+      $line = $reader.ReadLine()
+      if ($null -eq $line) { break }
+      if ($line -match '^\s*--\s*(MySQL dump|MariaDB dump|phpMyAdmin SQL Dump)\b') { return $true }
+    }
+  } finally { $reader.Dispose() }
+  return $false
 }
 
 try {
@@ -45,10 +60,10 @@ try {
 
   $mysql = Find-Exe 'mysql.exe'
   if (-not $mysql) { throw 'mysql.exe nuk u gjet.' }
-  $fullDump = [bool](Select-String -Path $File -Pattern 'CREATE TABLE' -SimpleMatch -List -ErrorAction SilentlyContinue)
+  $fullDump = Test-FullDump $File
   if ($fullDump) {
     Write-Host ''
-    Write-Host 'Ky skedar duket si databaze e plote (ka CREATE TABLE).' -ForegroundColor Yellow
+    Write-Host 'Ky skedar eshte eksport i plote i databazes (mysqldump / phpMyAdmin).' -ForegroundColor Yellow
     Write-Host "Do te FSHIHEN tabelat ekzistuese te databazes '$($cfg['DB_NAME'])' dhe do te ngarkohet ky skedar. Para kesaj behet backup." -ForegroundColor Yellow
     # the setup window (HRSYSTEM_AUTO) imports into a database it has just created: nothing to confirm
     if (-not $script:Auto) {
@@ -89,16 +104,30 @@ try {
     $dropFile = Join-Path $env:TEMP ('hr-drop-' + [guid]::NewGuid().ToString('N') + '.sql')
     $temps += $dropFile
     $drops = @('SET FOREIGN_KEY_CHECKS=0;') + @($tables | Where-Object { $_ } | ForEach-Object { 'DROP TABLE IF EXISTS `' + (($_ -split "`t")[0]).Replace('`', '``') + '`;' }) + @('SET FOREIGN_KEY_CHECKS=1;')
-    Set-Content -Path $dropFile -Value $drops -Encoding utf8
+    [IO.File]::WriteAllLines($dropFile, [string[]]$drops, (New-Object Text.UTF8Encoding($false)))   # UTF-8 without BOM
     $r = Invoke-MysqlFile $mysql $cfg $dropFile
-    if ($r.Code -ne 0) { throw "Fshirja e tabelave deshtoi. $($r.Errors)  (Backup: $backup)" }
+    if ($r.Code -ne 0) {
+      foreach ($t in $temps) { Remove-Item $t -Force -ErrorAction SilentlyContinue }
+      # some tables may already be gone: the database of the backup is put back
+      $restoreError = Restore-Database $backup
+      $state = if ($restoreError) { "Databaza NUK u rikthye ($restoreError): rikthe vete backup-in $backup." } else { "Databaza u rikthye vete nga backup-i: $backup" }
+      throw "Fshirja e tabelave deshtoi. $($r.Errors)  $state"
+    }
   }
 
   Banner 'Po ekzekutohet SQL'
   $r = Invoke-MysqlFile $mysql $cfg $toRun
   foreach ($t in $temps) { Remove-Item $t -Force -ErrorAction SilentlyContinue }
   if ($r.Code -ne 0) {
-    Show-Result $false "SQL deshtoi. $($r.Errors)  (Backup para ndryshimit: $backup)"
+    if ($fullDump) {
+      # the old tables were dropped and the export loaded only in part: the database of the backup is loaded back by itself
+      Banner 'Rikthimi i databazes nga backup-i'
+      $restoreError = Restore-Database $backup
+      $state = if ($restoreError) { "Databaza NUK u rikthye ($restoreError): rikthe vete backup-in $backup." } else { "Databaza u rikthye vete ashtu si ishte, nga backup-i: $backup" }
+      Show-Result $false "SQL deshtoi. $($r.Errors)  $state"
+    } else {
+      Show-Result $false "SQL deshtoi. $($r.Errors)  (Backup para ndryshimit: $backup)"
+    }
     try { Stop-Transcript | Out-Null } catch { }
     exit 1
   }
@@ -109,7 +138,9 @@ try {
     $release = (Get-Content $script:CurrentFile -Raw).Trim()
     $releaseDir = Join-Path $script:Releases $release
     Push-Location $releaseDir
-    try { $lines = & $node 'server/core/migrate-cli.mjs' 2>&1; $migrateCode = $LASTEXITCODE } finally { Pop-Location }
+    # a warning of node on stderr must not become an error under 'Stop': the exit code decides
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $lines = & $node 'server/core/migrate-cli.mjs' 2>&1; $migrateCode = $LASTEXITCODE } finally { $ErrorActionPreference = $prevEap; Pop-Location }
     $lines | ForEach-Object { Write-Host "  $_" }
     if ($migrateCode -ne 0) { Show-Result $false "Databaza u ngarkua, por migrimet deshtuan. (Backup: $backup)"; try { Stop-Transcript | Out-Null } catch { }; exit 1 }
   }
