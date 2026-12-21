@@ -65,7 +65,7 @@ function Get-AppPort {
         $owner = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
         if (!$owner) { return $p }
         $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.OwningProcess)" -ErrorAction SilentlyContinue).CommandLine
-        if ($cmd -and $cmd -like "*$installRoot*server.mjs*" -and $cmd -notlike '*\manager\*') { return $p }
+        if ($cmd -and $cmd -like "*$installRoot\releases\*server.mjs*") { return $p }
     }
     throw 'Nuk u gjet port i lire per aplikacionin (3000-3099).'
 }
@@ -537,7 +537,7 @@ try {
 
     # Stop only HRSystem node processes left by earlier installer attempts.
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.CommandLine -and $_.CommandLine -like "*$installRoot*server.mjs*" -and $_.CommandLine -notlike '*\manager\*') {
+        if ($_.CommandLine -and $_.CommandLine -like "*$installRoot\releases\*server.mjs*") {
             try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
         }
     }

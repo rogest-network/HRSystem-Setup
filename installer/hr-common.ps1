@@ -122,8 +122,8 @@ function Test-BuiltCss([string]$ReleaseDir) {
 # Stops the app (only the node process that runs this installation's server.mjs) and starts it again from current.txt.
 function Restart-HrApp {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
-    # not the dashboard (manager\server.mjs): ending it with the app made it vanish for minutes after every update
-    if ($_.CommandLine -and $_.CommandLine -like "*$($script:Root)*server.mjs*" -and $_.CommandLine -notlike '*\manager\*') {
+    # only the app (<root>\releases\<version>\server.mjs): node.exe itself may live in <root>\nodejs, so a looser match also ended the dashboard
+    if ($_.CommandLine -and $_.CommandLine -like "*$($script:Root)\releases\*server.mjs*") {
       try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
     }
   }
