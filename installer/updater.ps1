@@ -12,6 +12,9 @@ $ProgressPreference = 'SilentlyContinue'
 $checkOnly = ($Zip -eq 'check')
 if ($checkOnly) { $Zip = '' }
 New-Item -ItemType Directory -Force -Path $script:Root | Out-Null
+# Temporary files on the install disk, not on C: (owner, 2026-12-21).
+$tmpDir = Join-Path $script:Root 'tmp'; New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+$env:TEMP = $tmpDir; $env:TMP = $tmpDir; $env:npm_config_cache = (Join-Path $tmpDir 'npm-cache')
 try { Start-Transcript -Path (Join-Path $script:Root 'Updater.log') -Append | Out-Null } catch { }
 
 try {

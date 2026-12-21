@@ -855,6 +855,9 @@ function Start-Install {
     # The database is named automatically; the program is the repository chosen on the first page (HRSYSTEM_REPO), read with the token typed there
     # (or the signed-in GitHub CLI, or github-token.txt next to Install.bat, which the installer reads itself).
     $vars = @{ HRSYSTEM_AUTO = '1'; HRSYSTEM_ROOT = $S.Folder; HRSYSTEM_DATA = ($S.Folder + 'Data'); HRSYSTEM_MYSQL_ROOT_PASSWORD = $S.MysqlPw; HRSYSTEM_GITHUB_TOKEN = (Get-SetupToken); HRSYSTEM_REPO = $S.Repo }
+    # Temporary files on the chosen disk, not on C: (owner, 2026-12-21: C: may be full; the downloads, unpacking and npm cache go there).
+    $tmpDir = Join-Path $S.Folder 'tmp'; New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $vars.TEMP = $tmpDir; $vars.TMP = $tmpDir; $vars.npm_config_cache = (Join-Path $tmpDir 'npm-cache')
     foreach ($k in $vars.Keys) { if ($vars[$k]) { $psi.EnvironmentVariables[$k] = [string]$vars[$k] } }
     $script:Proc = [System.Diagnostics.Process]::Start($psi)
     $timer.Start()
