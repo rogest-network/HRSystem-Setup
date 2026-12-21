@@ -198,6 +198,7 @@ try {
         if (!(Install-NodeVerified)) {
             if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'Node.js nuk u instalua dhe winget mungon. Instalo Windows App Installer dhe provo perseri.' }
             Write-Host 'Po provohet me winget...'
+            Repair-Winget
             winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements --silent
             if ($LASTEXITCODE -ne 0) { throw 'Instalimi i Node.js deshtoi.' }
         }
@@ -231,6 +232,7 @@ try {
     if (!$mysql -or !$mysqld) {
         if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'MySQL mungon dhe winget nuk u gjet.' }
         Write-Host 'MySQL Server mungon. Po instalohet automatikisht (8.4 LTS)...'
+        Repair-Winget
         winget install --id Oracle.MySQL --version 8.4.9 -e --source winget --accept-package-agreements --accept-source-agreements --silent
         if ($LASTEXITCODE -ne 0) {
             Write-Host 'Versioni 8.4.9 nuk u gjet; po provohet versioni i fundit...' -ForegroundColor Yellow
@@ -572,7 +574,7 @@ try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $dashZip = Join-Path $env:TEMP 'hrsystem-dashboard.zip'; $dashTmp = Join-Path $env:TEMP 'hrsystem-dashboard'
             Remove-Item $dashZip, $dashTmp -Recurse -Force -ErrorAction SilentlyContinue
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/rogest-network/HRSystem-Dashboard/archive/refs/heads/main.zip' -OutFile $dashZip -TimeoutSec 60
+            Invoke-Download 'https://github.com/rogest-network/HRSystem-Dashboard/archive/refs/heads/main.zip' $dashZip 120
             Expand-Archive -Path $dashZip -DestinationPath $dashTmp -Force
             $dashInner = Get-ChildItem $dashTmp -Directory | Select-Object -First 1
             if ($dashInner -and (Test-Path (Join-Path $dashInner.FullName 'server.mjs')) -and (Test-Path (Join-Path $dashInner.FullName 'public\index.html'))) {
@@ -646,7 +648,7 @@ try {
             if (!$cloudflared) {
                 if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'cloudflared mungon dhe winget nuk u gjet.' }
                 Write-Host 'cloudflared mungon. Po instalohet automatikisht...'
-                winget install --id Cloudflare.cloudflared -e --source winget --accept-package-agreements --accept-source-agreements --silent
+                Repair-Winget; winget install --id Cloudflare.cloudflared -e --source winget --accept-package-agreements --accept-source-agreements --silent
                 Refresh-Path
                 foreach ($p in @('C:\Program Files\cloudflared\cloudflared.exe', 'C:\Program Files (x86)\cloudflared\cloudflared.exe')) { if (Test-Path $p) { $cloudflared = $p } }
                 if (!$cloudflared) { $cloudflared = Find-Exe 'cloudflared.exe' }

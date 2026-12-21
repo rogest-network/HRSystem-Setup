@@ -378,6 +378,31 @@ function Show-Result([bool]$Success, [string]$Message) {
 # was tested on the new major; the dashboard's "Programet e sistemit" card keeps the installed one at the newest release of its own major.
 $script:HrTestedNodeMajor = 24
 
+# A download that the network drops is tried again, up to 5 times (owner, 2026-12-21: a client's network closes long downloads).
+function Invoke-Download([string]$Uri, [string]$OutFile, [int]$TimeoutSec = 600) {
+    for ($try = 1; ; $try++) {
+        try { Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -TimeoutSec $TimeoutSec; return }
+        catch {
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            if ($try -ge 5) { throw }
+            Write-Host ('Lidhja u nderpre, po provohet perseri (' + ($try + 1) + '/5)...')
+            Start-Sleep -Seconds (5 * $try)
+        }
+    }
+}
+# winget with a damaged source list ("0x8a15000f Data required by the source is missing") is repaired once before it is used.
+$script:HrWingetFixed = $false
+function Repair-Winget {
+    if ($script:HrWingetFixed) { return }
+    $script:HrWingetFixed = $true
+    if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { return }
+    winget source update --disable-interactivity 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'Po riparohet lista e winget...'
+        winget source reset --force --disable-interactivity 2>&1 | Out-Null
+        winget source update --disable-interactivity 2>&1 | Out-Null
+    }
+}
 # Newest release of the tested major from nodejs.org, checked against nodejs.org's SHA-256 list BEFORE it runs, installed with msiexec (setup runs as
 # administrator). -DownloadOnly stops after the check and returns the file. Returns $true (or the file) on success, $false when it could not be done:
 # the caller then falls back to winget.
@@ -393,7 +418,7 @@ function Install-NodeVerified {
         $base = "https://nodejs.org/dist/$v"
         $tmp = Join-Path $env:TEMP $file
         Write-Host "Po shkarkohet Node.js $v ..."
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile $tmp
+        Invoke-Download "$base/$file" $tmp
         $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHASUMS256.txt").Content
         $line = ($sums -split '\r?\n') | Where-Object { $_ -match ([regex]::Escape($file) + '\s*$') } | Select-Object -First 1
         $want = if ($line) { ($line -split '\s+')[0].ToLower() } else { '' }
@@ -478,7 +503,7 @@ function Install-VcRuntime {
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             Write-Host "Po shkarkohet $url ..."
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp -TimeoutSec 300
+            Invoke-Download $url $tmp 300
             if (-not (Test-MicrosoftSigned $tmp)) { $last = 'nenshkrimi i skedarit te shkarkuar nuk eshte i Microsoft: nuk u ekzekutua'; continue }
             Write-Host 'Skedari u verifikua (nenshkrimi i Microsoft Corporation). Po instalohet...'
             $p = Start-Process -FilePath $tmp -ArgumentList '/install', '/quiet', '/norestart' -PassThru
