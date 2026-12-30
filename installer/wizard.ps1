@@ -140,7 +140,7 @@ $side.Controls.Add($logoPic)
 $null = Add-Label $side 'HRSystem' 78 26 150 24 (New-Object System.Drawing.Font('Segoe UI Semibold', 13)) ([System.Drawing.Color]::White)
 $null = Add-Label $side 'Instalimi' 79 50 150 20 $fS (Rgb '#94A3B8')
 
-$stepNames = @('Mirë se vini', 'Vendi i instalimit', 'Përdoruesi', 'Biznesi', 'Përmbledhja', 'Instalimi', 'Përfundimi')
+$stepNames = @('Mirë se vini', 'Vendi i instalimit', 'Përdoruesi', 'Biznesi', 'Licenca', 'Përmbledhja', 'Instalimi', 'Përfundimi')
 # Steps as numbered circles (redesign 2026-12-20): done = green with a tick, current = white with the number and a soft halo,
 # next = a thin ring; a green line runs down the road and moves to the new step with an ease-out animation.
 $script:CurStep = 0; $script:FillY = 162; $script:FillTarget = 162; $script:Pulse = 0
@@ -197,7 +197,7 @@ function New-Page {
     $p.Location = New-Object System.Drawing.Point(270, 120); $p.Size = New-Object System.Drawing.Size(500, 370); $p.BackColor = $cWhite; $p.Visible = $false
     $form.Controls.Add($p); return $p
 }
-$pages = 0..6 | ForEach-Object { New-Page }
+$pages = 0..7 | ForEach-Object { New-Page }
 
 # ---- state shared by the pages
 $S = @{ Folder = ''; Db = 'hrsystem'; Gh = ''; Repo = ''; RepoText = ''; Channel = 'stable'; MysqlPw = ''; User = ''; Owner = ''; Pass = ''; Brand = ''; Logo = ''; Icon = ''; LogoName = ''; IconName = ''; SetupNote = ''; Existing = $false; Later = $false; SqlFile = ''; Short = ''; Company = ''; Heading = ''; Desc = ''; PathEdited = $false; Page = 0; Busy = $false; DbTools = '' }
@@ -624,41 +624,106 @@ function Invoke-DatabaseImport {
     } catch { return $_.Exception.Message }
 }
 
-# ------------------------------------------------------------------ page 4: summary
-# The choices as one card with a line between the rows (redesign 2026-12-20).
-$sumCard = New-Object System.Windows.Forms.Panel; $sumCard.Location = New-Object System.Drawing.Point(0, 0); $sumCard.Size = New-Object System.Drawing.Size(490, 218); $sumCard.BackColor = $cSoft
-$pages[4].Controls.Add($sumCard)
-$summaryRows = @()
-for ($i = 0; $i -lt 6; $i++) {
-    $summaryRows += ,@((Add-Label $sumCard '' 16 (10 + $i * 34) 150 24 $fS $cMuted), (Add-Label $sumCard '' 170 (9 + $i * 34) 310 24 $fB $cText))
-    if ($i -lt 5) { $ln = New-Object System.Windows.Forms.Panel; $ln.Location = New-Object System.Drawing.Point(16, (39 + $i * 34)); $ln.Size = New-Object System.Drawing.Size(458, 1); $ln.BackColor = $cLine; $sumCard.Controls.Add($ln) }
+# ------------------------------------------------------------------ page 4: the licence
+# The key is asked about at RN Admin before anything is installed; the signed answer is handed to the app after the install, which checks the signature
+# itself (Windows PowerShell has no Ed25519). The key and the answer never go to the installer or to its log.
+$licenceUrl = 'https://admin.rogestnetwork.com/?rn_license=check'
+$S.LicKey = ''; $S.LicToken = ''; $S.LicText = ''; $S.LicNote = ''; $S.Install = [guid]::NewGuid().ToString()
+$null = Add-Label $pages[4] 'Çelësi i licencës' 0 0 300 20 $fB
+$txtLicence = Add-Input $pages[4] 0 24 370; $txtLicence.MaxLength = 18; $txtLicence.CharacterCasing = 'Upper'
+$btnLicence = Add-Button $pages[4] 'Kontrollo' 380 24 110 36
+$null = Add-Label $pages[4] 'Si HRS-XXXX-XXXX-XXXX' 0 66 490 20 $fS $cMuted
+$lblLicence = Add-Label $pages[4] '' 0 96 490 44 $fN $cBad
+$chkLicence = New-Object System.Windows.Forms.CheckBox
+$chkLicence.Text = 'Vendose më vonë, te Dashboard-i (pa çelës nuk ka përditësime)'; $chkLicence.Location = New-Object System.Drawing.Point(2, 150); $chkLicence.Size = New-Object System.Drawing.Size(488, 26); $chkLicence.Font = $fN; $chkLicence.ForeColor = $cText
+$pages[4].Controls.Add($chkLicence)
+function Read-LicencePayload([string]$token) {
+    $b = ($token -split '\.')[0].Replace('-', '+').Replace('_', '/'); while ($b.Length % 4) { $b += '=' }
+    return ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) | ConvertFrom-Json)
 }
-$lblSummary = Add-Label $pages[4] '' 0 232 490 110 $fS $cMuted
+function Test-Licence {
+    $key = $txtLicence.Text.Trim().ToUpper()
+    $S.LicKey = ''; $S.LicToken = ''; $S.LicText = ''; $lblLicence.ForeColor = $cBad
+    if ($key -notmatch '^HRS(-[A-Z0-9]{4}){3}$') { $lblLicence.Text = 'Çelësi duhet të jetë si HRS-XXXX-XXXX-XXXX.'; return $false }
+    $form.Cursor = 'WaitCursor'; $lblLicence.ForeColor = $cMuted; $lblLicence.Text = 'Po kontrollohet...'; $form.Refresh()
+    $code = 0; $answer = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ver = [regex]::Match([string]$S.RepoText, '\d+\.\d+\.\d+').Value; if (-not $ver) { $ver = [string]$appVersion }
+        $body = @{ key = $key; install = $S.Install; host = 'localhost'; version = $ver } | ConvertTo-Json -Compress
+        $answer = Invoke-RestMethod -Uri $licenceUrl -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 15
+        $code = 200
+    } catch { try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = 0 } }
+    finally { $form.Cursor = 'Default' }
+    $lblLicence.ForeColor = $cBad
+    if ($code -eq 401) { $lblLicence.Text = 'Çelësi nuk ekziston.'; return $false }
+    if ($code -eq 409) { $lblLicence.Text = 'Ky çelës përdoret në një server tjetër. Kontaktoni Rogest Network.'; return $false }
+    if ($code -eq 429) { $lblLicence.Text = 'Shumë kërkesa. Provoni prapë pas pak.'; return $false }
+    if ($code -ne 200 -or -not $answer.ok -or -not $answer.token) { $lblLicence.Text = 'Nuk u lidh me serverin, provoni prapë.'; return $false }
+    $d = $null; try { $d = Read-LicencePayload ([string]$answer.token) } catch { }
+    if (-not $d -or $d.v -ne 1 -or $d.key -ne $key -or $d.install -ne $S.Install -or @('year', 'life') -notcontains $d.plan) { $lblLicence.Text = 'Përgjigjja e licencës nuk është e vlefshme.'; return $false }
+    if ($d.status -ne 'active') { $lblLicence.Text = 'Kjo licencë është anuluar.'; return $false }
+    if ($d.plan -eq 'year' -and [string]$d.exp -lt (Get-Date -Format 'yyyy-MM-dd')) { $lblLicence.Text = 'Kjo licencë ka skaduar.'; return $false }
+    $S.LicKey = $key; $S.LicToken = [string]$answer.token
+    $S.LicText = if ($d.plan -eq 'life') { 'Pa afat' } else { 'Vjetore, deri më ' + (([string]$d.exp -split '-')[2, 1, 0] -join '.') }
+    $lblLicence.ForeColor = $cOk; $lblLicence.Text = 'Licenca vlen: ' + $S.LicText
+    return $true
+}
+$btnLicence.Add_Click({ [void](Test-Licence) })
+$txtLicence.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Test-Licence) } })
+$txtLicence.Add_TextChanged({ if ($S.LicKey -and $txtLicence.Text.Trim().ToUpper() -ne $S.LicKey) { $S.LicKey = ''; $S.LicToken = ''; $S.LicText = ''; $lblLicence.Text = '' } })
+$chkLicence.Add_CheckedChanged({ $on = -not $chkLicence.Checked; $txtLicence.Enabled = $on; $btnLicence.Enabled = $on; if (-not $on) { $lblLicence.Text = '' } elseif ($S.LicKey) { $lblLicence.ForeColor = $cOk; $lblLicence.Text = 'Licenca vlen: ' + $S.LicText } })
+# After the install: the key, the signed answer and the installation id go to the app (/api/setup/licence, SETUP_TOKEN). '' = done, else the note.
+function Send-Licence {
+    if (-not $S.LicToken) { return '' }
+    $port = if ($S.AppPort) { $S.AppPort } else { 3000 }; $base = 'http://127.0.0.1:' + $port; $origin = $base; $tok = ''
+    try {
+        $tok = ((Get-Content (Join-Path $S.Folder 'HRSystem-Keys.txt') | Where-Object { $_ -match '^SETUP_TOKEN=' } | Select-Object -First 1) -replace '^SETUP_TOKEN=', '').Trim()
+        $ol = Get-Content (Join-Path $S.Folder '.env') | Where-Object { $_ -match '^APP_ORIGIN=\S+' } | Select-Object -First 1; if ($ol) { $origin = ($ol -replace '^APP_ORIGIN=', '').Trim() }
+    } catch { }
+    $body = @{ token = $tok; install = $S.Install; key = $S.LicKey; licence = $S.LicToken } | ConvertTo-Json -Compress
+    foreach ($try in 1..5) { # an imported database restarts the app: a few tries
+        try { [void](Invoke-RestMethod -Uri ($base + '/api/setup/licence') -Method Post -Headers @{ Origin = $origin } -ContentType 'application/json' -Body $body -TimeoutSec 20); return '' } catch { if ($_.Exception.Response) { break } }
+        Start-Sleep -Seconds 3
+    }
+    return 'Licenca nuk u ruajt: vendoseni çelësin te Dashboard-i, faqja Licenca.'
+}
 
-# ------------------------------------------------------------------ page 5: installing
-$lblStep = Add-Label $pages[5] 'Po përgatitet...' 0 4 490 26 $fB
+# ------------------------------------------------------------------ page 5: summary
+# The choices as one card with a line between the rows (redesign 2026-12-20).
+$sumCard = New-Object System.Windows.Forms.Panel; $sumCard.Location = New-Object System.Drawing.Point(0, 0); $sumCard.Size = New-Object System.Drawing.Size(490, 252); $sumCard.BackColor = $cSoft
+$pages[5].Controls.Add($sumCard)
+$summaryRows = @()
+for ($i = 0; $i -lt 7; $i++) {
+    $summaryRows += ,@((Add-Label $sumCard '' 16 (10 + $i * 34) 150 24 $fS $cMuted), (Add-Label $sumCard '' 170 (9 + $i * 34) 310 24 $fB $cText))
+    if ($i -lt 6) { $ln = New-Object System.Windows.Forms.Panel; $ln.Location = New-Object System.Drawing.Point(16, (39 + $i * 34)); $ln.Size = New-Object System.Drawing.Size(458, 1); $ln.BackColor = $cLine; $sumCard.Controls.Add($ln) }
+}
+$lblSummary = Add-Label $pages[5] '' 0 264 490 104 $fS $cMuted
+
+# ------------------------------------------------------------------ page 6: installing
+$lblStep = Add-Label $pages[6] 'Po përgatitet...' 0 4 490 26 $fB
 $progressTrack = New-Object System.Windows.Forms.Panel
 $progressTrack.Location = New-Object System.Drawing.Point(0, 38); $progressTrack.Size = New-Object System.Drawing.Size(490, 14); $progressTrack.BackColor = $cLine
-$pages[5].Controls.Add($progressTrack)
+$pages[6].Controls.Add($progressTrack)
 $progressFill = New-Object System.Windows.Forms.Panel
 $progressFill.Location = New-Object System.Drawing.Point(0, 0); $progressFill.Size = New-Object System.Drawing.Size(0, 14); $progressFill.BackColor = $cAccent
 $progressTrack.Controls.Add($progressFill)
-$lblPct = Add-Label $pages[5] '0%' 0 60 490 22 $fS $cMuted
-$null = Add-Label $pages[5] 'Ju lutemi mos e mbyllni dritaren. Instalimi i Node.js, MySQL, ndërtimi i aplikacionit dhe, në fund, PHP me phpMyAdmin mund të zgjasin disa minuta.' 0 94 490 40 $fS $cMuted
-$btnDetails = Add-Button $pages[5] 'Shfaq detajet' 0 140 130 28
+$lblPct = Add-Label $pages[6] '0%' 0 60 490 22 $fS $cMuted
+$null = Add-Label $pages[6] 'Ju lutemi mos e mbyllni dritaren. Instalimi i Node.js, MySQL, ndërtimi i aplikacionit dhe, në fund, PHP me phpMyAdmin mund të zgjasin disa minuta.' 0 94 490 40 $fS $cMuted
+$btnDetails = Add-Button $pages[6] 'Shfaq detajet' 0 140 130 28
 $txtLog = New-Object System.Windows.Forms.TextBox
 $txtLog.Location = New-Object System.Drawing.Point(0, 176); $txtLog.Size = New-Object System.Drawing.Size(490, 190); $txtLog.Multiline = $true; $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = 'Vertical'; $txtLog.Font = $fMono; $txtLog.BackColor = $cSoft; $txtLog.Visible = $false
-$pages[5].Controls.Add($txtLog)
+$pages[6].Controls.Add($txtLog)
 $btnDetails.Add_Click({ $txtLog.Visible = -not $txtLog.Visible; $btnDetails.Text = if ($txtLog.Visible) { 'Fshih detajet' } else { 'Shfaq detajet' } })
 
-# ------------------------------------------------------------------ page 6: done
-$lblDone = Add-Label $pages[6] '' 0 0 490 140 $fN $cText
-$btnDash = Add-Button $pages[6] 'Hap dashboard-in' 0 160 180 36 $true
-$btnApp = Add-Button $pages[6] 'Hap aplikacionin' 190 160 150 36
-$btnKeys = Add-Button $pages[6] 'Çelësat' 350 160 100 36
-$btnLog = Add-Button $pages[6] 'Hap log-un' 0 206 150 30
-$btnRetry = Add-Button $pages[6] 'Provo përsëri' 160 206 150 30 $true
+# ------------------------------------------------------------------ page 7: done
+$lblDone = Add-Label $pages[7] '' 0 0 490 140 $fN $cText
+$btnDash = Add-Button $pages[7] 'Hap dashboard-in' 0 160 180 36 $true
+$btnApp = Add-Button $pages[7] 'Hap aplikacionin' 190 160 150 36
+$btnKeys = Add-Button $pages[7] 'Çelësat' 350 160 100 36
+$btnLog = Add-Button $pages[7] 'Hap log-un' 0 206 150 30
+$btnRetry = Add-Button $pages[7] 'Provo përsëri' 160 206 150 30 $true
 foreach ($b in @($btnDash, $btnApp, $btnKeys, $btnLog, $btnRetry)) { $b.Visible = $false }
 
 # ------------------------------------------------------------------ progress from the installer's output
@@ -727,6 +792,7 @@ function Show-Page([int]$i) {
         @('Vendi i instalimit', 'Zgjidhni diskun dhe dosjen. Të dhënat ruhen në një dosje pranë saj.'),
         @('Përdoruesi i parë', 'Llogaria e pronarit, me të cilën hyhet në aplikacion.'),
         @('Biznesi', 'Emri, logoja dhe ikona (të gjitha opsionale).'),
+        @('Licenca', 'Çelësi i licencës nga Rogest Network.'),
         @('Gati për instalim', 'Kontrolloni zgjedhjet. Shtypni "Instalo" për të filluar.'),
         @('Instalimi në vazhdim', 'Ju lutemi prisni deri sa të përfundojë; mos e mbyllni dritaren.'),
         @('', '')
@@ -739,13 +805,13 @@ function Show-Page([int]$i) {
         else { $stepLabels[$k].ForeColor = Rgb '#7C8BA5'; $stepLabels[$k].Font = $fN }
     }
     $side.Invalidate()
-    $stepCount.Text = if ($i -le 4) { 'HAPI ' + ($i + 1) + ' NGA 5' } else { '' }
-    $btnBack.Visible = ($i -ge 1 -and $i -le 4)
-    $btnCancel.Visible = ($i -le 4)
-    $btnNext.Text = switch ($i) { 4 { 'Instalo' } 5 { 'Instalimi...' } 6 { 'Mbyll' } default { 'Vazhdo' } }
-    $btnNext.Enabled = ($i -ne 5)
+    $stepCount.Text = if ($i -le 5) { 'HAPI ' + ($i + 1) + ' NGA 6' } else { '' }
+    $btnBack.Visible = ($i -ge 1 -and $i -le 5)
+    $btnCancel.Visible = ($i -le 5)
+    $btnNext.Text = switch ($i) { 5 { 'Instalo' } 6 { 'Instalimi...' } 7 { 'Mbyll' } default { 'Vazhdo' } }
+    $btnNext.Enabled = ($i -ne 6)
     if ($i -eq 1) { [void](Update-Location) }
-    if ($i -eq 4) { Update-Summary }
+    if ($i -eq 5) { Update-Summary }
 }
 function Update-Summary {
     $f = $txtFolder.Text.Trim().TrimEnd('\')
@@ -755,9 +821,10 @@ function Update-Summary {
         @('Të dhënat', ($f + 'Data')),
         @('Përdoruesi', $(if ($S.Existing) { 'ekziston tashmë (nuk ndryshon)' } elseif ($S.SqlFile) { 'vjen me databazën e importuar' } elseif ($S.Later) { 'do krijohet më vonë' } else { $S.User + '  (' + $S.Owner + ')' })),
         @('Biznesi', $(if ($S.Existing -or $S.Later) { '-' } else { $S.Brand })),
+        @('Licenca', $(if ($S.Existing) { 'nuk ndryshon' } elseif ($chkLicence.Checked -or -not $S.LicText) { 'vendoset më vonë' } else { $S.LicText })),
         @('Logo / ikona', $(if ($S.Existing -or $S.Later) { '-' } else { $(if ($S.LogoName) { $S.LogoName } else { 'standarde' }) + '  /  ' + $(if ($S.IconName) { $S.IconName } else { 'standarde' }) }))
     )
-    for ($i = 0; $i -lt 6; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
+    for ($i = 0; $i -lt 7; $i++) { $summaryRows[$i][0].Text = $rows[$i][0]; $summaryRows[$i][1].Text = $rows[$i][1] }
     $extra = 'Baza e të dhënave, Node.js, MySQL dhe mjetet e databazës (PHP, phpMyAdmin) konfigurohen automatikisht (kërkohet internet). Tuneli Cloudflare dhe tokeni GitHub mund të shtohen më vonë nga Dashboard-i.'
     if ($S.Existing) { $extra += "`
 `
@@ -796,20 +863,26 @@ function Test-Page([int]$i) {
         $S.Brand = $b; $S.Short = $b; $S.Company = $co; $S.Heading = $b; $S.Desc = ''
         return $true
     }
+    if ($i -eq 4) {
+        # go on only with a licence RN Admin confirmed, or when the key is entered later
+        if ($chkLicence.Checked) { $S.LicKey = ''; $S.LicToken = ''; $S.LicText = ''; return $true }
+        if ($S.LicToken) { return $true }
+        return (Test-Licence)
+    }
     return $true
 }
 $btnNext.Add_Click({
     $i = $S.Page
-    if ($i -eq 6) { $form.Close(); return }
+    if ($i -eq 7) { $form.Close(); return }
     if (-not (Test-Page $i)) { return }
-    if ($i -eq 4) { Show-Page 5; Start-Install; return }
+    if ($i -eq 5) { Show-Page 6; Start-Install; return }
     # An existing installation skips the owner and business only when its app already has an owner (2026-12-21: an install that failed
     # before the owner was created was found as "existing" on the next run, so the owner was never made and /setup asked for it again).
-    if ($i -eq 1 -and $S.Existing) { if (Test-HasOwner) { Show-Page 4; return } else { $S.Existing = $false } }
+    if ($i -eq 1 -and $S.Existing) { if (Test-HasOwner) { Show-Page 5; return } else { $S.Existing = $false } }
     if ($i -eq 2 -and $S.Later) { Show-Page 4; return }       # owner and business are created later
     Show-Page ($i + 1)
 })
-$btnBack.Add_Click({ if ($S.Page -eq 4 -and $S.Existing) { Show-Page 1 } elseif ($S.Page -eq 4 -and $S.Later) { Show-Page 2 } elseif ($S.Page -gt 0) { Show-Page ($S.Page - 1) } })
+$btnBack.Add_Click({ if ($S.Page -eq 5 -and $S.Existing) { Show-Page 1 } elseif ($S.Page -eq 4 -and $S.Later) { Show-Page 2 } elseif ($S.Page -gt 0) { Show-Page ($S.Page - 1) } })
 $btnCancel.Add_Click({ if ([System.Windows.Forms.MessageBox]::Show('Ta anuloj instalimin?', 'HRSystem', 'YesNo', 'Question') -eq 'Yes') { $form.Close() } })
 $form.Add_FormClosing({
     param($sender, $e)
@@ -860,7 +933,7 @@ function Start-Install {
 function Show-Result([bool]$ok, [string]$detail) {
     $S.Busy = $false
     $timer.Stop()
-    Show-Page 6
+    Show-Page 7
     foreach ($b in @($btnDash, $btnApp, $btnKeys, $btnLog)) { $b.Visible = $true }
     $btnLog.Visible = $true; $btnRetry.Visible = (-not $ok)
     if ($ok) {
@@ -872,7 +945,7 @@ function Show-Result([bool]$ok, [string]$detail) {
         $next = if ($S.SetupNote -eq 'IMPORTED') { 'Baza e të dhënave u importua. Hyni në aplikacion me llogarinë që ekziston në të.' } elseif ($S.SetupNote -eq 'LATER') { 'Përdoruesi i parë nuk u krijua: hapni aplikacionin te /setup për ta krijuar, ose importoni bazën e të dhënave nga Dashboard-i.' } elseif ($S.Existing -or $S.SetupNote -eq 'EXISTS') { 'Hapi tjetër: hapni aplikacionin dhe hyni me llogarinë ekzistuese.' } elseif ($S.SetupNote) { 'Pronari nuk u krijua vetë (' + $S.SetupNote + '). Hap aplikacionin te /setup dhe krijoje atje.' } else { 'Përdoruesi u krijua. Hyni në aplikacion me emrin "' + $S.User + '" dhe fjalëkalimin që zgjodhët.' }
         # PHP + phpMyAdmin (the dashboard's "Hap databazën"): ready, or the dashboard is still installing them by itself (no internet, slow PC)
         $dbLine = if ($S.DbTools -like 'READY|*') { 'gati (' + $S.DbTools.Substring(6) + ')' } else { 'Dashboard-i e instalon vetë pas pak (kërkon internet)' }
-        $lblDone.Text = ('Aplikacioni:  http://localhost:' + $(if ($S.AppPort) { $S.AppPort } else { 3000 }) + "`r`n" + 'Dashboard-i:  ' + $(if ($dashUrl) { $dashUrl } else { '(hapet nga shortcut-i "HRSystem Dashboard" në desktop)' }) + "`r`n" + 'phpMyAdmin:  ' + $dbLine + "`r`n`r`n" + $next + "`r`n" + 'Çelësat ruhen te skedari HRSystem-Keys.txt: ruajeni në një vend të sigurt.')
+        $lblDone.Text = ('Aplikacioni:  http://localhost:' + $(if ($S.AppPort) { $S.AppPort } else { 3000 }) + "`r`n" + 'Dashboard-i:  ' + $(if ($dashUrl) { $dashUrl } else { '(hapet nga shortcut-i "HRSystem Dashboard" në desktop)' }) + "`r`n" + 'phpMyAdmin:  ' + $dbLine + "`r`n`r`n" + $next + $(if ($S.LicNote) { "`r`n" + $S.LicNote } else { '' }) + "`r`n" + 'Çelësat ruhen te skedari HRSystem-Keys.txt: ruajeni në një vend të sigurt.')
         $btnDash.Enabled = [bool]$dashUrl; $btnKeys.Visible = $true; $btnApp.Visible = $true; $btnDash.Visible = $true
     } else {
         $title.Text = 'Instalimi nuk u krye'; $title.ForeColor = $cBad
@@ -894,12 +967,13 @@ function Complete-Install {
         $S.DbTools = if ($dbm.Success -and $dbm.Groups[1].Value -eq 'READY') { 'READY|' + $dbm.Groups[2].Value } elseif ($dbm.Success) { 'LATER' } else { '' }
         $script:Pct = 98; $script:Label = 'Krijimi i pronarit'; Update-Progress; [System.Windows.Forms.Application]::DoEvents()
         $S.SetupNote = if ($S.Existing) { '' } elseif ($S.SqlFile) { Invoke-DatabaseImport } elseif ($S.Later) { 'LATER' } else { Invoke-OwnerSetup }
+        $S.LicNote = if ($S.Existing) { '' } else { Send-Licence }
         $script:Pct = 100; $script:Label = 'Përfundim'; Update-Progress
         Show-Result $true ''; return
     }
     if ($text -match 'MYSQL_ROOT_PASSWORD_NEEDED') {
         $pw = Read-PasswordDialog 'Ky kompjuter ka tashmë një MySQL me fjalëkalim. Shkruaje fjalëkalimin e "root" për ta vazhduar instalimin:'
-        if ($pw) { $S.MysqlPw = $pw; $S.Busy = $false; Show-Page 5; Start-Install; return }
+        if ($pw) { $S.MysqlPw = $pw; $S.Busy = $false; Show-Page 6; Start-Install; return }
     }
     # Colour codes of the build output (ESC[..m) are removed; a "GABIM:" line is the reason, other lines only when there is none
     # (2026-12-21: a build line "showError-....js" was shown as the reason, full of colour codes).
@@ -950,7 +1024,7 @@ $btnDash.Add_Click({ $uf = Join-Path $S.Folder 'dashboard-url.txt'; if (Test-Pat
 $btnApp.Add_Click({ $u = 'http://localhost:' + $(if ($S.AppPort) { $S.AppPort } else { 3000 }); if ($S.SetupNote -and $S.SetupNote -ne 'EXISTS') { $u += '/setup' }; Start-Process $u })
 $btnKeys.Add_Click({ $k = Join-Path $S.Folder 'HRSystem-Keys.txt'; if (Test-Path $k) { Start-Process notepad.exe $k } })
 $btnLog.Add_Click({ if (Test-Path $log) { Start-Process notepad.exe $log } })
-$btnRetry.Add_Click({ $title.ForeColor = $cText; Show-Page 5; Start-Install })
+$btnRetry.Add_Click({ $title.ForeColor = $cText; Show-Page 6; Start-Install })
 
 # ------------------------------------------------------------------ start
 if ($Preview) {
@@ -965,21 +1039,21 @@ if ($Preview) {
         $bmp.Save((Join-Path $Preview ($name + '.png')), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     }
     $S.Folder = 'C:\HRSystem'; $S.User = 'pronari'; $S.Owner = 'Emri Mbiemri'; $S.Brand = 'Biznesi Im'; $S.LogoName = 'logo.png'; $S.IconName = 'ikona.png'; $txtUser.Text = 'pronari'; $txtOwner.Text = 'Emri Mbiemri'; $txtBrand.Text = 'Biznesi Im'; $lblLogo.Text = 'logo.png'; $lblIcon.Text = 'ikona.png'
-    foreach ($i in 0..4) { Show-Page $i; if ($i -eq 1) { $S.PathEdited = $true; $txtFolder.Text = 'C:\HRSystem' }; if ($i -eq 4) { Update-Summary }; Save-Shot ('page' + $i) }
+    foreach ($i in 0..5) { Show-Page $i; if ($i -eq 1) { $S.PathEdited = $true; $txtFolder.Text = 'C:\HRSystem' }; if ($i -eq 5) { Update-Summary }; Save-Shot ('page' + $i) }
     Show-Page 2; $rbImport.Checked = $true; Save-Shot 'page2_import'; $rbLater.Checked = $true; Save-Shot 'page2_later'; $rbNow.Checked = $true
-    Show-Page 5; $txtLog.Visible = $true
+    Show-Page 6; $txtLog.Visible = $true
     foreach ($chunk in @('=== Node.js ===', 'Node.js v22 - OK', '=== MySQL binaries ===', '=== Database + schema ===', '=== Paketat + build (disa minuta) ===')) { Add-LogText $chunk }
-    $script:BuildStarted = (Get-Date).AddSeconds(-70); Update-Progress; Save-Shot 'page5'
-    $S.Folder = 'C:\HRSystem'; $S.DbTools = 'READY|phpMyAdmin 5.2.3, PHP 8.3.36'; Show-Result $true ''; Save-Shot 'page6_ok'
-    $S.DbTools = 'LATER'; $S.SetupNote = 'LATER'; Show-Result $true ''; Save-Shot 'page6_ok_later'; $S.SetupNote = ''
-    Show-Result $false ("Arsyeja:`r`nGABIM: MySQL nuk u be ready pas nisjes.`r`n`r`nLog-u i plotë: $log"); Save-Shot 'page6_fail'
+    $script:BuildStarted = (Get-Date).AddSeconds(-70); Update-Progress; Save-Shot 'page6'
+    $S.Folder = 'C:\HRSystem'; $S.DbTools = 'READY|phpMyAdmin 5.2.3, PHP 8.3.36'; Show-Result $true ''; Save-Shot 'page7_ok'
+    $S.DbTools = 'LATER'; $S.SetupNote = 'LATER'; Show-Result $true ''; Save-Shot 'page7_ok_later'; $S.SetupNote = ''
+    Show-Result $false ("Arsyeja:`r`nGABIM: MySQL nuk u be ready pas nisjes.`r`n`r`nLog-u i plotë: $log"); Save-Shot 'page7_fail'
     $form.Dispose(); return
 }
 if ($SelfTest) {
     $form.StartPosition = 'Manual'; $form.Location = New-Object System.Drawing.Point(-3000, 60); $form.ShowInTaskbar = $false
     $form.Show(); [System.Windows.Forms.Application]::DoEvents()
     $S.Folder = Join-Path $env:TEMP 'hrsystem-selftest'; $S.Existing = $true
-    Show-Page 5; Start-Install
+    Show-Page 6; Start-Install
     $t0 = Get-Date; $mid = $false
     while ($S.Busy -and ((Get-Date) - $t0).TotalSeconds -lt 90) {
         Start-Sleep -Milliseconds 200; [System.Windows.Forms.Application]::DoEvents()

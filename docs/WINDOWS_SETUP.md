@@ -49,8 +49,13 @@ install always has the newest dashboard. Only when that is unreachable (no inter
 for the database name or the Cloudflare token: the database is named and made automatically. The program is always `rogest-network/HRSystem-APP`
 (see "Repo-driven: one program repo"); a key put into the zip (`github-token.txt`) is still read by the installer itself.
 
+The **licence** key is asked about at RN Admin with "Kontrollo" (`Test-Licence`): the window goes on only with a licence that is valid today, or with
+"Vendose më vonë" (then the dashboard asks for it). The installation id is made in the window; after the install (and after a database import) the key, the
+signed answer and the id are handed to the app (`/api/setup/licence`, SETUP_TOKEN), which checks the signature. Skipped over an existing installation.
+The key never goes to `installer.ps1` or a log.
+
 Pages: Welcome, Location (drive list with free space, folder, data folder = `<folder>Data`; blocks Windows / Program Files / Users, needs 3 GB,
-warns about USB / external disks and refuses a second location when the `HRSystem` task already points elsewhere), User, Business, Summary,
+warns about USB / external disks and refuses a second location when the `HRSystem` task already points elsewhere), User, Business, Licence, Summary,
 Progress (from the `=== step ===` lines of the installer), Done (dashboard, app, keys, log; "Provo përsëri" on failure). It runs `installer.ps1`
 hidden with `HRSYSTEM_AUTO=1` and `HRSYSTEM_ROOT / DATA / DBNAME / REPO / COMPANY / CHANNEL / GITHUB_TOKEN [/ MYSQL_ROOT_PASSWORD]`: no question is asked
 in a console or a dialog. An existing MySQL with an unknown root password ends with `MYSQL_ROOT_PASSWORD_NEEDED`: the window asks for it and runs
